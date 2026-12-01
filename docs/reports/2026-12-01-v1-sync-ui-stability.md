@@ -109,7 +109,7 @@ A janela real precedeu apenas o bump final de versão; o caminho de ociosidade n
 | Chamadas a `applyRemoteOperation` | 0 |
 | Memória JS | 7,85 MB → 7,00 MB |
 
-Na rajada curta com métricas CDP: `TaskDuration` 0,033 s, `ScriptDuration` 0,0115 s, 1 layout e 9 recálculos de estilo; sem long tasks. O conteúdo principal permaneceu visualmente equivalente; as capturas antes/depois acompanham o ZIP.
+Na rajada curta com métricas CDP: `TaskDuration` 0,0343 s, `ScriptDuration` 0,0110 s, 1 layout e 9 recálculos de estilo; sem long tasks. O conteúdo principal permaneceu visualmente equivalente; as capturas antes/depois acompanham o ZIP.
 
 | Eventos sintéticos | Render da Home | Navegação para Study Organizer |
 | ---: | ---: | ---: |
