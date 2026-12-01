@@ -233,6 +233,30 @@ describe('V1 status bridge recovery', () => {
     expect(status.shouldWarnV1BeforeUnload()).toBe(false);
   });
 
+  it('does not briefly enter syncing when the worker reports a completed ACK', async () => {
+    emit({ status: 'synced', acked: 1, pending: 0, conflicts: 0 });
+
+    expect(status.getV1SyncStatusSnapshot()).toMatchObject({
+      state: 'sincronizado',
+      pendingCount: 0,
+    });
+    await status.refreshV1SyncStatus();
+    expect(status.getV1SyncStatusSnapshot().state).toBe('sincronizado');
+  });
+
+  it('does not publish duplicate visible status events', async () => {
+    localStatus = { pending: 0, retry: 0, acked: 1, conflicts: 0 };
+    await status.refreshV1SyncStatus();
+    const changes = vi.fn();
+    document.addEventListener('app:v1SyncStatusChanged', changes);
+    localStatus = { pending: 1, retry: 0, acked: 0, conflicts: 0 };
+
+    emit({ status: 'queued', pending: 1 });
+    emit({ status: 'queued', pending: 1 });
+
+    expect(changes).toHaveBeenCalledTimes(1);
+  });
+
   it('retains pending writes when the persistent status read fails', async () => {
     localStatus.pending = 1;
     await status.refreshV1SyncStatus();

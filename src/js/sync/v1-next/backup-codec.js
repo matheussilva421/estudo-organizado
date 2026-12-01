@@ -4,13 +4,14 @@ import { sha256Utf8 } from './sha256.js';
 // Exact operational paths, not a recursive name-based business-field whitelist.
 // Keep entityTombstones, plan revisions/operations and unknown academic extensions.
 const ROOT_OPERATIONAL = new Set(['driveFileId', 'lastSync']);
-const CONFIG_OPERATIONAL = new Set([
+export const V1_OPERATIONAL_CONFIG_KEYS = Object.freeze([
   'localBackupAt', 'cfUrl', 'cfToken', 'cfTokenDraft', 'cfTokenSaved', 'cfConflict',
   'cfRemoteUpdatedAt', 'cfLastSyncAt', 'cfLastError', '_lastUpdated', 'syncMergeConflicts',
   'cfSyncEnabled', 'firestoreSync', 'entitySync', 'globalSyncPaused',
   'manualSyncHistory', 'lastManualSyncResults', 'lastManualSyncAt',
   'syncPerformance', 'syncHealth', 'lastEnvelopeBytes',
 ]);
+const CONFIG_OPERATIONAL = new Set(V1_OPERATIONAL_CONFIG_KEYS);
 const COLLECTIONS = ['editais', 'disciplinas', 'eventos', 'habitos', 'retaFinalBlocos', 'meta', 'tombstones'];
 const META_FIELDS = ['config', 'planejamento', 'planejamentoArquivado', 'ciclo', 'cronoLivre', 'bancaRelevance'];
 const pointer = path => '/' + path.map(x => String(x).replace(/~/g, '~0').replace(/\//g, '~1')).join('/');
@@ -78,6 +79,35 @@ function operational(path) {
     (path.length === 2 && path[0] === 'config' && CONFIG_OPERATIONAL.has(key)) ||
     (path.length === 2 && path[0] === 'cronoLivre' && key === '_timerStart') ||
     (path.length === 3 && path[0] === 'eventos' && key === '_timerStart');
+}
+
+/** Restore device-local fields omitted from the portable V1 business tree. */
+export function preserveLocalOperationalState(nextState, currentState) {
+  if (!isObject(nextState) || !isObject(currentState)) return nextState;
+  const next = structuredClone(nextState);
+  if (isObject(next.config) && isObject(currentState.config)) {
+    for (const key of V1_OPERATIONAL_CONFIG_KEYS) {
+      if (own(currentState.config, key)) {
+        next.config[key] = structuredClone(currentState.config[key]);
+      }
+    }
+  }
+  for (const key of ROOT_OPERATIONAL) {
+    if (own(currentState, key)) next[key] = structuredClone(currentState[key]);
+  }
+  if (isObject(next.cronoLivre) && isObject(currentState.cronoLivre) &&
+    own(currentState.cronoLivre, '_timerStart')) {
+    next.cronoLivre._timerStart = currentState.cronoLivre._timerStart;
+  }
+  if (Array.isArray(next.eventos) && Array.isArray(currentState.eventos)) {
+    const timers = new Map(currentState.eventos
+      .filter(event => event?._timerStart)
+      .map(event => [event.id, event._timerStart]));
+    for (const event of next.eventos) {
+      if (event?.id && timers.has(event.id)) event._timerStart = timers.get(event.id);
+    }
+  }
+  return next;
 }
 
 function businessTree(raw, exclusions = []) {

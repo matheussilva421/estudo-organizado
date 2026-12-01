@@ -1,4 +1,4 @@
-const APP_VERSION = '10.06';
+const APP_VERSION = '10.10';
 const CACHE_NAME = `estudo-organizado-v${APP_VERSION}`;
 
 const ASSET_PATHS = [
@@ -49,6 +49,7 @@ const ASSET_PATHS = [
   './js/app.js',
   './js/app/themes.js',
   './js/app/modals.js',
+  './js/app/interaction-state.js',
   './js/app/boot-reconciliation.js',
   './js/app/navigation.js',
   './js/app/toast.js',

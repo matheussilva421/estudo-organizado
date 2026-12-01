@@ -281,6 +281,100 @@ describe('components.js', () => {
       expect(contentEl.innerHTML).toContain('skeleton');
       expect(contentEl.innerHTML).toContain('loading-skeleton');
     });
+
+    it('não volta ao skeleton ao atualizar uma view que já exibiu conteúdo', async () => {
+      const contentEl = { innerHTML: '', classList: { toggle: vi.fn() } };
+      global.document.getElementById = vi.fn((id) => {
+        if (id === 'topbar-title') return { textContent: '' };
+        if (id === 'topbar-date') return { innerHTML: '' };
+        if (id === 'topbar-actions') return { innerHTML: '' };
+        if (id === 'main-content') return contentEl;
+        return null;
+      });
+
+      global.window.currentView = 'home';
+      components.renderCurrentView();
+      await vi.advanceTimersByTimeAsync(60);
+      expect(contentEl.innerHTML).not.toContain('loading-skeleton');
+
+      components.renderCurrentView();
+      expect(contentEl.innerHTML).not.toContain('loading-skeleton');
+    });
+
+    it('descarta uma renderização pesada antiga quando outra view é aberta', async () => {
+      const contentEl = { innerHTML: '', classList: { toggle: vi.fn() } };
+      global.document.getElementById = vi.fn((id) => {
+        if (id === 'topbar-title') return { textContent: '' };
+        if (id === 'topbar-date') return { innerHTML: '' };
+        if (id === 'topbar-actions') return { innerHTML: '' };
+        if (id === 'main-content') return contentEl;
+        return null;
+      });
+
+      app.navigate('home');
+      app.navigate('med');
+      const medHtml = contentEl.innerHTML;
+      await vi.advanceTimersByTimeAsync(60);
+
+      expect(contentEl.innerHTML).toBe(medHtml);
+    });
+
+    it('não substitui a view durante uma atualização de fundo com modal aberto', () => {
+      const contentEl = { innerHTML: 'conteúdo preservado', scrollTop: 0, classList: { toggle: vi.fn() } };
+      global.document.getElementById = vi.fn((id) => {
+        if (id === 'topbar-title') return { textContent: '' };
+        if (id === 'topbar-date') return { innerHTML: '' };
+        if (id === 'topbar-actions') return { innerHTML: '' };
+        if (id === 'main-content') return contentEl;
+        return null;
+      });
+      global.document.querySelector = vi.fn((selector) =>
+        selector === '.modal-overlay.open' ? { id: 'modal-edital' } : null
+      );
+
+      components.renderCurrentView({ background: true });
+
+      expect(contentEl.innerHTML).toBe('conteúdo preservado');
+    });
+
+    it('adia a atualização de fundo quando o foco está dentro da view', () => {
+      const contentEl = { innerHTML: 'conteúdo preservado', scrollTop: 0, classList: { toggle: vi.fn() } };
+      global.document.getElementById = vi.fn((id) => {
+        if (id === 'topbar-title') return { textContent: '' };
+        if (id === 'topbar-date') return { innerHTML: '' };
+        if (id === 'topbar-actions') return { innerHTML: '' };
+        if (id === 'main-content') return contentEl;
+        return null;
+      });
+      global.document.querySelector = vi.fn(() => null);
+      global.document.activeElement = {
+        tagName: 'BUTTON',
+        closest: selector => selector === '#main-content' ? contentEl : null,
+      };
+
+      expect(components.renderCurrentView({ background: true })).toBe(false);
+      expect(contentEl.innerHTML).toBe('conteúdo preservado');
+    });
+
+    it('preserva scroll em atualização de fundo quando não há edição ativa', async () => {
+      const contentEl = { innerHTML: '', scrollTop: 0, classList: { toggle: vi.fn() } };
+      global.document.getElementById = vi.fn((id) => {
+        if (id === 'topbar-title') return { textContent: '' };
+        if (id === 'topbar-date') return { innerHTML: '' };
+        if (id === 'topbar-actions') return { innerHTML: '' };
+        if (id === 'main-content') return contentEl;
+        return null;
+      });
+      global.document.querySelector = vi.fn(() => null);
+      global.document.activeElement = { tagName: 'BODY' };
+
+      components.renderCurrentView();
+      await vi.advanceTimersByTimeAsync(60);
+      contentEl.scrollTop = 240;
+      components.renderCurrentView({ background: true });
+
+      expect(contentEl.scrollTop).toBe(240);
+    });
   });
 
   describe('updateBadges()', () => {

@@ -304,7 +304,7 @@ export async function reconcileRemoteDelta(
   if (delta.record === null) {
     // A removed collection document is local entity state. Only the remote
     // control/manifest can revoke a generation; tombstones belong to T7.
-    return;
+    return { applied: false, reason: 'document-removed' };
   }
   validateRecord(delta.record);
   if (delta.record.generationId !== targetGeneration ||

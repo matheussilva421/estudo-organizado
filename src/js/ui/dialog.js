@@ -154,6 +154,11 @@ export function closeModal(modalId) {
   if (last && typeof last.focus === 'function' && document.contains?.(last)) {
     last.focus();
   }
+  if (typeof document.dispatchEvent === 'function') {
+    document.dispatchEvent(new CustomEvent('app:modalClosed', {
+      detail: { modalId },
+    }));
+  }
 }
 
 /**

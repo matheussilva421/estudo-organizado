@@ -170,6 +170,44 @@ describe('V1 sync worker', () => {
     expect(remote.subscribeGeneration).toHaveBeenCalledOnce();
   });
 
+  it('ignores metadata-only stateSaved events when the outbox has new work', async () => {
+    const first = operation();
+    const queue = persistentQueue();
+    remote.applyRemoteOperation.mockResolvedValue({
+      acknowledged: true,
+      receipt: receiptFor(first),
+    });
+
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+    queue.set([first]);
+    document.dispatchEvent(new CustomEvent('stateSaved', {
+      detail: { source: 'metadata', metadataOnly: true, materialChanges: false },
+    }));
+    await vi.advanceTimersByTimeAsync(250);
+
+    expect(remote.applyRemoteOperation).not.toHaveBeenCalled();
+    expect(local.ackLocalOperation).not.toHaveBeenCalled();
+  });
+
+  it('drains a metadata-marked save that produced material V1 work', async () => {
+    const first = operation();
+    const queue = persistentQueue();
+    remote.applyRemoteOperation.mockResolvedValue({
+      acknowledged: true,
+      receipt: receiptFor(first),
+    });
+
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+    queue.set([first]);
+    document.dispatchEvent(new CustomEvent('stateSaved', {
+      detail: { source: 'drive-restore', metadataOnly: true, materialChanges: true },
+    }));
+    await vi.advanceTimersByTimeAsync(250);
+
+    expect(remote.applyRemoteOperation).toHaveBeenCalledOnce();
+    expect(local.ackLocalOperation).toHaveBeenCalledOnce();
+  });
+
   it('reconciles a remote echo without creating or sending an outbox operation', async () => {
     local.getPendingOperations.mockResolvedValue([]);
     await worker.startV1Sync({ uid: UID, generationId: GENERATION });
@@ -280,7 +318,112 @@ describe('V1 sync worker', () => {
     });
 
     expect(remote.fetchPlanRevision).toHaveBeenCalledWith(UID, GENERATION);
-    expect(local.applyPublishedPlanRevision).toHaveBeenCalledOnce();
+    expect(local.applyPublishedPlanRevision).toHaveBeenCalledWith(expect.objectContaining({
+      uid: UID,
+      generationId: GENERATION,
+      expectedState: { eventos: [] },
+    }));
+  });
+
+  it('retries a plan application when a concurrent local save changes the cache', async () => {
+    local.getPendingOperations.mockResolvedValue([]);
+    local.readLocalGeneration.mockResolvedValue({
+      state: { eventos: [], planejamento: { planId: 'plan', revision: 0 } },
+      verified: true,
+    });
+    remote.fetchPlanRevision.mockResolvedValue({
+      pointer: { entityId: 'retaFinalRevision' },
+      records: [{ entityId: 'retaFinalRevision' }],
+    });
+    retaFinal.resolveVisiblePlanRevision.mockReturnValue({
+      planId: 'plan', revision: 1, blocks: [], metadata: { plan: {} },
+    });
+    local.applyPublishedPlanRevision
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+
+    await subscribed.handlers.onDelta({
+      collection: 'meta',
+      entityId: 'retaFinalRevision',
+      record: { data: JSON.stringify({ data: { planId: 'plan', revision: 1 } }) },
+      baseline: false,
+    });
+    await vi.advanceTimersByTimeAsync(1_250);
+
+    expect(local.applyPublishedPlanRevision).toHaveBeenCalledTimes(2);
+    expect(store.setState).toHaveBeenCalledOnce();
+  });
+
+  it('does not reset the plan retry counter while a retry remains scheduled', async () => {
+    local.getPendingOperations.mockResolvedValue([]);
+    local.readLocalGeneration.mockResolvedValue({
+      state: { eventos: [], planejamento: { planId: 'plan', revision: 0 } },
+      verified: true,
+    });
+    remote.fetchPlanRevision.mockResolvedValue({
+      pointer: { entityId: 'retaFinalRevision' },
+      records: [{ entityId: 'retaFinalRevision' }],
+    });
+    retaFinal.resolveVisiblePlanRevision.mockReturnValue({
+      planId: 'plan', revision: 1, blocks: [], metadata: { plan: {} },
+    });
+    local.applyPublishedPlanRevision.mockResolvedValue(false);
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+    const pointerDelta = {
+      collection: 'meta',
+      entityId: 'retaFinalRevision',
+      record: { data: JSON.stringify({ data: { planId: 'plan', revision: 1 } }) },
+      baseline: false,
+    };
+
+    await subscribed.handlers.onDelta(pointerDelta);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(local.applyPublishedPlanRevision).toHaveBeenCalledTimes(2);
+    await subscribed.handlers.onDelta({
+      collection: 'eventos', entityId: 'unrelated', record: {}, baseline: false,
+    });
+    await vi.advanceTimersByTimeAsync(1_900);
+    expect(local.applyPublishedPlanRevision).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(local.applyPublishedPlanRevision).toHaveBeenCalledTimes(3);
+  });
+
+  it('ignores a repeated plan pointer already reflected in local state', async () => {
+    local.getPendingOperations.mockResolvedValue([]);
+    local.readLocalGeneration.mockResolvedValue({
+      state: {
+        eventos: [],
+        planejamento: { planId: 'plan', revision: 1 },
+      },
+      verified: true,
+    });
+    remote.fetchPlanRevision.mockResolvedValue({
+      pointer: { entityId: 'retaFinalRevision' },
+      records: [{ entityId: 'retaFinalRevision' }],
+    });
+    retaFinal.resolveVisiblePlanRevision.mockReturnValue({
+      planId: 'plan', revision: 1, blocks: [], metadata: { plan: {} },
+    });
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+
+    await subscribed.handlers.onDelta({
+      collection: 'meta',
+      entityId: 'retaFinalRevision',
+      record: {
+        data: JSON.stringify({
+          key: 'meta:retaFinalRevision',
+          entityId: 'retaFinalRevision',
+          data: { planId: 'plan', revision: 1 },
+        }),
+      },
+      baseline: false,
+    });
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(remote.fetchPlanRevision).not.toHaveBeenCalled();
+    expect(local.applyPublishedPlanRevision).not.toHaveBeenCalled();
+    expect(store.setState).not.toHaveBeenCalled();
   });
 
   it('coalesces a burst of deltas into one UI refresh', async () => {
@@ -293,6 +436,193 @@ describe('V1 sync worker', () => {
     await subscribed.handlers.onDelta({ collection: 'retaFinalBlocos', entityId: 'b2', record: {} });
     await vi.advanceTimersByTimeAsync(200);
     expect(store.setState).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not rebuild the UI for a delta already reflected in local state', async () => {
+    local.getPendingOperations.mockResolvedValue([]);
+    bootstrap.reconcileRemoteDelta.mockResolvedValue({
+      applied: false,
+      reason: 'already-current',
+    });
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+    const render = vi.fn();
+    document.addEventListener('app:renderCurrentView', render);
+
+    await subscribed.handlers.onDelta({
+      collection: 'eventos',
+      entityId: 'ev_already_current',
+      record: { opId: 'op_already_current' },
+      baseline: false,
+    });
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(store.setState).not.toHaveBeenCalled();
+    expect(render).not.toHaveBeenCalled();
+    document.removeEventListener('app:renderCurrentView', render);
+  });
+
+  it('defers an in-memory refresh until the active editing surface is closed', async () => {
+    local.getPendingOperations.mockResolvedValue([]);
+    local.readLocalGeneration.mockResolvedValue({
+      state: { eventos: [{ id: 'ev_remote', titulo: 'Remoto' }] }, verified: true,
+    });
+    let modalOpen = true;
+    vi.spyOn(document, 'querySelector').mockImplementation(selector =>
+      selector === '.modal-overlay.open' && modalOpen ? { id: 'modal-event' } : null
+    );
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+
+    await subscribed.handlers.onDelta({
+      collection: 'eventos', entityId: 'ev_remote', record: {}, baseline: false,
+    });
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(store.setState).not.toHaveBeenCalled();
+    modalOpen = false;
+    document.dispatchEvent(new CustomEvent('app:modalClosed', {
+      detail: { modalId: 'modal-event' },
+    }));
+    await vi.advanceTimersByTimeAsync(250);
+
+    expect(store.setState).toHaveBeenCalledOnce();
+    expect(store.setState.mock.calls[0][0].eventos[0].titulo).toBe('Remoto');
+  });
+
+  it('persists a form save before flushing a deferred remote refresh', async () => {
+    local.getPendingOperations.mockResolvedValue([]);
+    local.readLocalGeneration.mockResolvedValue({
+      state: { eventos: [{ id: 'ev_remote', titulo: 'Remoto' }] }, verified: true,
+    });
+    let modalOpen = true;
+    vi.spyOn(document, 'querySelector').mockImplementation(selector =>
+      selector === '.modal-overlay.open' && modalOpen ? { id: 'modal-event' } : null
+    );
+    const order = [];
+    store.saveTimeout = 1;
+    store.saveStateToDB = vi.fn(async () => {
+      order.push('save');
+      store.saveTimeout = null;
+    });
+    store.setState.mockImplementation(() => order.push('setState'));
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+
+    await subscribed.handlers.onDelta({
+      collection: 'eventos', entityId: 'ev_remote', record: {}, baseline: false,
+    });
+    await vi.advanceTimersByTimeAsync(200);
+    modalOpen = false;
+    document.dispatchEvent(new CustomEvent('app:modalClosed'));
+    await vi.advanceTimersByTimeAsync(250);
+
+    expect(order).toEqual(['save', 'setState']);
+  });
+
+  it('defers the refresh when an editor opens while the cache read is pending', async () => {
+    local.getPendingOperations.mockResolvedValue([]);
+    let releaseRead;
+    local.readLocalGeneration.mockImplementationOnce(() => new Promise(resolve => {
+      releaseRead = resolve;
+    }));
+    let modalOpen = false;
+    vi.spyOn(document, 'querySelector').mockImplementation(selector =>
+      selector === '.modal-overlay.open' && modalOpen ? { id: 'modal-event' } : null
+    );
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+
+    await subscribed.handlers.onDelta({
+      collection: 'eventos', entityId: 'ev_late_editor', record: {}, baseline: false,
+    });
+    await vi.advanceTimersByTimeAsync(150);
+    modalOpen = true;
+    releaseRead({ state: { eventos: [{ id: 'ev_late_editor' }] }, verified: true });
+    await flushWorkerPromises();
+
+    expect(store.setState).not.toHaveBeenCalled();
+    modalOpen = false;
+    document.dispatchEvent(new CustomEvent('app:modalClosed'));
+    await vi.advanceTimersByTimeAsync(250);
+
+    expect(store.setState).toHaveBeenCalledOnce();
+  });
+
+  it('rearms the refresh when the background renderer defers it', async () => {
+    local.getPendingOperations.mockResolvedValue([]);
+    local.readLocalGeneration.mockResolvedValue({
+      state: { eventos: [{ id: 'ev_render_deferred' }] }, verified: true,
+    });
+    const onRender = () => document.dispatchEvent(new CustomEvent('app:backgroundRenderDeferred'));
+    document.addEventListener('app:renderCurrentView', onRender);
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+
+    await subscribed.handlers.onDelta({
+      collection: 'eventos', entityId: 'ev_render_deferred', record: {}, baseline: false,
+    });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(store.setState).toHaveBeenCalledOnce();
+
+    document.dispatchEvent(new FocusEvent('focusout'));
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(store.setState).toHaveBeenCalledTimes(2);
+    document.removeEventListener('app:renderCurrentView', onRender);
+  });
+
+  it('preserves local timers when applying an unrelated remote delta', async () => {
+    local.getPendingOperations.mockResolvedValue([]);
+    local.readLocalGeneration.mockResolvedValue({
+      state: {
+        eventos: [{ id: 'ev_1', titulo: 'Remoto' }],
+        cronoLivre: { tempoAcumulado: 12 },
+        config: { tema: 'claro' },
+      },
+      verified: true,
+    });
+    store.state = {
+      eventos: [{ id: 'ev_1', titulo: 'Local', _timerStart: 1234 }],
+      cronoLivre: { tempoAcumulado: 12, _timerStart: 5678 },
+      config: { tema: 'escuro', firestoreSync: { mode: 'native' }, localBackupAt: 'now' },
+    };
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+
+    await subscribed.handlers.onDelta({
+      collection: 'eventos',
+      entityId: 'ev_1',
+      record: { opId: 'op_elapsed_timer' },
+      baseline: false,
+    });
+    await vi.advanceTimersByTimeAsync(200);
+
+    const appliedState = store.setState.mock.calls.at(-1)[0];
+    expect(appliedState.eventos[0]).toMatchObject({
+      id: 'ev_1',
+      titulo: 'Remoto',
+      _timerStart: 1234,
+    });
+    expect(appliedState.cronoLivre).toEqual({ tempoAcumulado: 12, _timerStart: 5678 });
+    expect(appliedState.config).toMatchObject({
+      tema: 'claro',
+      firestoreSync: { mode: 'native' },
+      localBackupAt: 'now',
+    });
+  });
+
+  it('marks remote background refreshes so the view can preserve live UI state', async () => {
+    local.getPendingOperations.mockResolvedValue([]);
+    local.readLocalGeneration.mockResolvedValue({
+      state: { eventos: [{ id: 'ev_remote' }] }, verified: true,
+    });
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+    const renders = [];
+    const onRender = (event) => renders.push(event.detail);
+    document.addEventListener('app:renderCurrentView', onRender);
+
+    await subscribed.handlers.onDelta({
+      collection: 'eventos', entityId: 'ev_remote', record: {}, baseline: false,
+    });
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(renders.at(-1)).toMatchObject({ background: true, source: 'v1-sync' });
+    document.removeEventListener('app:renderCurrentView', onRender);
   });
 
   it('flushes a debounced local save before applying a non-baseline delta', async () => {
@@ -420,6 +750,25 @@ describe('V1 sync worker', () => {
     expect(bootstrap.reconcileRemoteDelta).not.toHaveBeenCalled();
     expect(remote.subscribeGeneration).toHaveBeenCalledTimes(2);
     expect(local.ackLocalOperation).toHaveBeenCalledOnce();
+  });
+
+  it('backs off repeated listener failures instead of reconnecting every second', async () => {
+    local.getPendingOperations.mockResolvedValue([]);
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+    expect(remote.subscribeGeneration).toHaveBeenCalledOnce();
+
+    subscribed.handlers.onError(new Error('listener unavailable'));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(remote.subscribeGeneration).toHaveBeenCalledTimes(2);
+
+    await subscribed.handlers.onDelta({
+      collection: 'eventos', entityId: 'baseline', record: null, baseline: true,
+    });
+    subscribed.handlers.onError(new Error('listener unavailable'));
+    await vi.advanceTimersByTimeAsync(1_900);
+    expect(remote.subscribeGeneration).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(remote.subscribeGeneration).toHaveBeenCalledTimes(3);
   });
 
   it('isolates a conflict to its entity and continues the remaining FIFO operations', async () => {

@@ -45,6 +45,18 @@ describe('ui/dialog.js — controller único de modais', () => {
     expect(document.activeElement.id).toBe('opener');
   });
 
+  it('closeModal publica app:modalClosed para atualizações de fundo adiadas', () => {
+    const callbacks = [];
+    const listener = (event) => callbacks.push(event.detail);
+    document.addEventListener('app:modalClosed', listener);
+    dialog.openModal('modal-a');
+
+    dialog.closeModal('modal-a');
+    document.removeEventListener('app:modalClosed', listener);
+
+    expect(callbacks).toEqual([{ modalId: 'modal-a' }]);
+  });
+
   it('Tab no último focável cicla para o primeiro (focus trap)', () => {
     dialog.openModal('modal-a');
     document.getElementById('a2').focus();

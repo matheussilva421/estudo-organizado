@@ -767,9 +767,10 @@ export async function fetchPlanRevision(uid, generationId) {
   };
 }
 
-function emitDelta(entry, delta) {
+function emitDelta(entry, delta, targetSubscriber = null) {
   if (entry.stopped) return;
-  for (const subscriber of [...entry.handlers]) {
+  const subscribers = targetSubscriber ? [targetSubscriber] : [...entry.handlers];
+  for (const subscriber of subscribers) {
     if (!subscriber.active) continue;
     const notify = (error) => {
       try {
@@ -836,7 +837,7 @@ function baselineFor(subscriber, entry) {
         record,
         changeType: 'added',
         baseline: true,
-      });
+      }, subscriber);
     }
   }
 }

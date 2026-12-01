@@ -664,6 +664,7 @@ export function saveStateToDB(
       : null;
     let currentDone = false;
     let staged = false;
+    let materialChanges = false;
     const trackWrite = (request) => {
       request.onerror = (event) => rejectOnce(event?.target?.error || request.error || event);
     };
@@ -709,6 +710,10 @@ export function saveStateToDB(
           trackWrite(store.put(persistedState, LOCAL_STATE_LEGACY_KEY));
         }
         if (prepared) {
+          materialChanges = prepared.operations.length > 0 ||
+            prepared.conflicts.length > 0 ||
+            prepared.deletedOperationIds.length > 0 ||
+            prepared.deletedEntityMetaKeys.length > 0;
           trackWrite(transaction.objectStore(V1_LOCAL_STATE_STORE).put(prepared.stateRecord));
           const outbox = transaction.objectStore(V1_SYNC_OUTBOX_STORE);
           for (const operation of prepared.operations) trackWrite(outbox.put(operation));
@@ -748,6 +753,7 @@ export function saveStateToDB(
               skipDriveSync,
               touchLocalBackup,
               metadataOnly: !touchLocalBackup,
+              materialChanges,
             },
           })
         );

@@ -754,6 +754,10 @@ describe('v1-next local persistence', () => {
     const before = academicState({ eventos: [createEvento({ id: 'ev_central', titulo: 'Antes' })] });
     store.setState(before);
     await store.saveStateToDB({ skipCloudSync: true, prepareEntityMetadata: false });
+    const firstSaved = document.dispatchEvent.mock.calls
+      .map(([event]) => event)
+      .find((event) => event.type === 'stateSaved');
+    expect(firstSaved?.detail.materialChanges).toBe(true);
     store.setState(academicState({
       eventos: [createEvento({ id: 'ev_central', titulo: 'Depois' })],
     }));
@@ -783,4 +787,28 @@ describe('v1-next local persistence', () => {
     expect(document.dispatchEvent.mock.calls.some(([event]) => event.type === 'stateSaved'))
       .toBe(false);
   });
+
+  it('marks a no-op local save as non-material even when its backup timestamp changes', async () => {
+    const idb = createDatabase();
+    const store = await import('../../src/js/store.js?v=8.37');
+    await store.initDB();
+    store.setActiveV1Context('uid_noop', 'gen_noop');
+    store.setState(academicState({ eventos: [createEvento({ id: 'ev_noop', titulo: 'Sem mudança' })] }));
+    document.dispatchEvent.mockClear();
+    await store.saveStateToDB({ skipCloudSync: true, prepareEntityMetadata: false });
+    const operationsBefore = await store.getPendingOperations('uid_noop', 'gen_noop');
+    document.dispatchEvent.mockClear();
+    await store.saveStateToDB({ skipCloudSync: true, prepareEntityMetadata: false });
+
+    const saved = document.dispatchEvent.mock.calls
+      .map(([event]) => event)
+      .find((event) => event.type === 'stateSaved');
+    expect(saved?.detail).toMatchObject({
+      touchLocalBackup: true,
+      metadataOnly: false,
+      materialChanges: false,
+    });
+    expect(await store.getPendingOperations('uid_noop', 'gen_noop')).toEqual(operationsBefore);
+  });
+
 });

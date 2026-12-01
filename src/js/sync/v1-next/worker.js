@@ -27,6 +27,8 @@ import {
   reconcileRemoteDelta,
   revalidateV1Generation,
 } from './bootstrap.js';
+import { preserveLocalOperationalState } from './backup-codec.js';
+import { hasOpenModalOrEditableFocus } from '../../app/interaction-state.js?v=8.37';
 
 const BATCH_LIMIT = 25;
 const EVENT_DEBOUNCE_MS = 75;
@@ -180,15 +182,37 @@ async function conflictOperation(entry, operation, conflict) {
 
 async function refreshFromCachedState(entry) {
   if (!isActive(entry)) return;
+  if (hasOpenModalOrEditableFocus()) {
+    entry.refreshDeferred = true;
+    return;
+  }
   try {
+    const store = await import('../../store.js?v=8.37');
+    if (!isActive(entry)) return;
+    let pendingSave = false;
+    try {
+      pendingSave = Boolean(store.saveTimeout);
+    } catch {
+      // A partial test double may not expose the save surface.
+    }
+    if (pendingSave && typeof store.saveStateToDB === 'function') {
+      await store.saveStateToDB();
+      if (!isActive(entry)) return;
+    }
+    const { noteV1ChangeBaseline, setState, state } = store;
     const cached = await readLocalGeneration(entry.uid, entry.generationId);
     if (!isActive(entry) || !cached?.state) return;
-    const { noteV1ChangeBaseline, setState, state } = await import('../../store.js?v=8.37');
-    if (!isActive(entry)) return;
-    setState(cached.state);
+    if (hasOpenModalOrEditableFocus()) {
+      entry.refreshDeferred = true;
+      return;
+    }
+    entry.refreshDeferred = false;
+    setState(preserveLocalOperationalState(cached.state, state));
     noteV1ChangeBaseline(state);
     if (typeof document !== 'undefined') {
-      document.dispatchEvent(new CustomEvent('app:renderCurrentView'));
+      document.dispatchEvent(new CustomEvent('app:renderCurrentView', {
+        detail: { background: true, source: 'v1-sync' },
+      }));
     }
   } catch {
     emitStatus(entry, 'degraded', { reason: 'V1_LOCAL_REFRESH_FAILED' });
@@ -204,26 +228,79 @@ function scheduleDeltaRefresh(entry) {
   }, EVENT_DEBOUNCE_MS * 2);
 }
 
+function scheduleDeferredRefresh(entry) {
+  if (!isActive(entry) || !entry.refreshDeferred) return;
+  clearTimer(entry, 'deferredRefreshTimer');
+  entry.deferredRefreshTimer = setTimeout(() => {
+    entry.deferredRefreshTimer = null;
+    if (isActive(entry) && !hasOpenModalOrEditableFocus()) {
+      void refreshFromCachedState(entry);
+    }
+  }, EVENT_DEBOUNCE_MS);
+}
+
+function schedulePlanRetry(entry, delta) {
+  if (!isActive(entry)) return;
+  entry.planAttempts = (Number(entry.planAttempts) || 0) + 1;
+  if (entry.planAttempts > 5) {
+    emitStatus(entry, 'degraded', { reason: 'V1_PLAN_RECONCILE_RETRY' });
+    return;
+  }
+  clearTimer(entry, 'planRetryTimer');
+  entry.planRetryTimer = setTimeout(() => {
+    entry.planRetryTimer = null;
+    if (isActive(entry)) void handleDelta(entry, delta);
+  }, retryDelay(entry.planAttempts));
+}
+
+function pointerAlreadyMatchesLocal(record, cachedState) {
+  try {
+    const item = JSON.parse(record?.data);
+    const pointer = item?.data || item;
+    return cachedState?.planejamento?.planId === pointer?.planId &&
+      cachedState.planejamento.revision === pointer?.revision;
+  } catch {
+    return false;
+  }
+}
+
 async function handleDelta(entry, delta) {
   if (!isActive(entry)) return;
-  if (delta.collection === 'meta' && typeof delta.entityId === 'string' &&
+  if (!delta.baseline) entry.listenerAttempts = 0;
+  const isPlanDelta = delta.collection === 'meta' && typeof delta.entityId === 'string' &&
     (delta.entityId === 'retaFinalRevision' ||
-      delta.entityId.startsWith('retaFinalRevision:batch:'))) {
+      delta.entityId.startsWith('retaFinalRevision:batch:'));
+  if (!isPlanDelta && entry.planRetryTimer === null) entry.planAttempts = 0;
+  if (isPlanDelta) {
     if (delta.entityId === 'retaFinalRevision') {
+      const cached = await readLocalGeneration(entry.uid, entry.generationId);
+      if (cached?.state && pointerAlreadyMatchesLocal(delta.record, cached.state)) {
+        return;
+      }
       const remote = await entry.remoteApi.fetchPlanRevision(
         entry.uid, entry.generationId,
       );
       if (remote?.pointer) {
         const revision = resolveVisiblePlanRevision(remote.pointer, remote.records);
-        const cached = await readLocalGeneration(entry.uid, entry.generationId);
-        if (cached?.state) {
-          const nextState = applyPlanRevisionToState(cached.state, revision);
-          await applyPublishedPlanRevision({
+        const current = await readLocalGeneration(entry.uid, entry.generationId);
+        if (current?.state) {
+          if (current.state.planejamento?.planId === revision.planId &&
+            current.state.planejamento.revision === revision.revision) {
+            return;
+          }
+          const nextState = applyPlanRevisionToState(current.state, revision);
+          const applied = await applyPublishedPlanRevision({
             uid: entry.uid,
             generationId: entry.generationId,
             state: nextState,
+            expectedState: current.state,
           });
-          scheduleDeltaRefresh(entry);
+          if (applied !== false) {
+            entry.planAttempts = 0;
+            scheduleDeltaRefresh(entry);
+          } else {
+            schedulePlanRetry(entry, delta);
+          }
         }
       }
     }
@@ -251,11 +328,11 @@ async function handleDelta(entry, delta) {
     }
     if (!isActive(entry)) return;
   }
-  await reconcileRemoteDelta(delta, {
+  const outcome = await reconcileRemoteDelta(delta, {
     uid: entry.uid,
     generationId: entry.generationId,
   });
-  scheduleDeltaRefresh(entry);
+  if (outcome?.applied !== false) scheduleDeltaRefresh(entry);
 }
 
 function pauseForAuth(entry, reason) {
@@ -265,6 +342,8 @@ function pauseForAuth(entry, reason) {
   clearTimer(entry, 'retryTimer');
   clearTimer(entry, 'listenerTimer');
   clearTimer(entry, 'refreshTimer');
+  clearTimer(entry, 'deferredRefreshTimer');
+  clearTimer(entry, 'planRetryTimer');
   entry.unsubscribe?.();
   entry.unsubscribe = null;
   emitStatus(entry, 'auth-required', { reason });
@@ -326,11 +405,12 @@ function handleListenerError(entry, error) {
     reason: error?.code || 'V1_REMOTE_LISTENER_ERROR',
     error: error?.message || 'Falha no listener remoto.',
   });
+  entry.listenerAttempts = (Number(entry.listenerAttempts) || 0) + 1;
   clearTimer(entry, 'listenerTimer');
   entry.listenerTimer = setTimeout(() => {
     entry.listenerTimer = null;
     if (isActive(entry)) void restartSubscription(entry);
-  }, RETRY_BASE_MS);
+  }, retryDelay(entry.listenerAttempts));
 }
 
 async function restartSubscription(entry) {
@@ -615,16 +695,25 @@ function queueDrain(entry, reason) {
 }
 
 function attachListeners(entry) {
-  entry.onStateSaved = () => queueDrain(entry, 'stateSaved');
+  entry.onStateSaved = (event) => {
+    if (event?.detail?.materialChanges === false) return;
+    queueDrain(entry, 'stateSaved');
+  };
   entry.onOnline = () => fireDrain(entry, 'online');
   entry.onFocus = () => fireDrain(entry, 'focus');
   entry.onVisibility = () => {
     if (document.visibilityState === 'visible') fireDrain(entry, 'visible');
   };
+  entry.onUiIdle = () => scheduleDeferredRefresh(entry);
+  entry.onFocusOut = () => scheduleDeferredRefresh(entry);
+  entry.onRenderDeferred = () => { entry.refreshDeferred = true; };
   document.addEventListener('stateSaved', entry.onStateSaved);
   window.addEventListener('online', entry.onOnline);
   window.addEventListener('focus', entry.onFocus);
   document.addEventListener('visibilitychange', entry.onVisibility);
+  document.addEventListener('app:modalClosed', entry.onUiIdle);
+  document.addEventListener('focusout', entry.onFocusOut);
+  document.addEventListener('app:backgroundRenderDeferred', entry.onRenderDeferred);
 }
 
 function detachListeners(entry) {
@@ -632,6 +721,9 @@ function detachListeners(entry) {
   window.removeEventListener('online', entry.onOnline);
   window.removeEventListener('focus', entry.onFocus);
   document.removeEventListener('visibilitychange', entry.onVisibility);
+  document.removeEventListener('app:modalClosed', entry.onUiIdle);
+  document.removeEventListener('focusout', entry.onFocusOut);
+  document.removeEventListener('app:backgroundRenderDeferred', entry.onRenderDeferred);
 }
 
 /** Start one worker for the active UID/generation. Repeated calls are idempotent. */
@@ -655,6 +747,11 @@ export async function startV1Sync({ uid, generationId, remoteApi, authFailure } 
     retryTimer: null,
     listenerTimer: null,
     refreshTimer: null,
+    deferredRefreshTimer: null,
+    refreshDeferred: false,
+    listenerAttempts: 0,
+    planRetryTimer: null,
+    planAttempts: 0,
     heartbeat: null,
     authPaused: false,
     reason: 'start',
@@ -710,6 +807,8 @@ export function stopV1Sync() {
   clearTimer(entry, 'debounceTimer');
   clearTimer(entry, 'retryTimer');
   clearTimer(entry, 'refreshTimer');
+  clearTimer(entry, 'deferredRefreshTimer');
+  clearTimer(entry, 'planRetryTimer');
   try {
     entry.unsubscribe?.();
   } catch {

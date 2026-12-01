@@ -266,4 +266,69 @@ test.describe('V1 realtime worker', () => {
     await page.locator('#global-search').fill(UPDATED_TITLE);
     await expect(page.locator('#search-results')).toContainText(UPDATED_TITLE);
   });
+
+  test('does not rebuild or flash the current view when a repeated delta is already current', async ({
+    page,
+  }) => {
+    await installHarness(page);
+    await page.goto('/');
+    await waitForWorker(page);
+
+    await page.evaluate(() => window.__V1_EMIT_REMOTE_DELTA__());
+    await expect.poll(() => page.evaluate(() =>
+      window.state?.eventos?.find((event) => event.id === 'ev_remote_sync')?.titulo))
+      .toBe(UPDATED_TITLE);
+
+    const mutations = await page.evaluate(async () => {
+      const main = document.getElementById('main-content');
+      let count = 0;
+      const observer = new MutationObserver((records) => { count += records.length; });
+      observer.observe(main, { childList: true, subtree: true, characterData: true });
+      for (let index = 0; index < 20; index += 1) {
+        await window.__V1_EMIT_REMOTE_DELTA__();
+      }
+      await new Promise(resolve => setTimeout(resolve, 300));
+      observer.disconnect();
+      return count;
+    });
+
+    expect(mutations).toBe(0);
+  });
+
+  test('does not replace an open form before the deferred remote refresh', async ({ page }) => {
+    await installHarness(page);
+    await page.goto('/');
+    await waitForWorker(page);
+
+    await page.locator('[data-view="med"]').click();
+    await expect(page.locator('#topbar-title')).toHaveText('Study Organizer');
+    await page.locator('#main-content [data-action="open-add-event"]').click();
+    await page.locator('#event-titulo').fill('Rascunho local');
+    await page.evaluate(() => window.__V1_EMIT_REMOTE_DELTA__());
+
+    await expect.poll(() => page.evaluate(async ([uid, generationId]) => {
+      const local = await import('/js/sync/v1-next/local.js');
+      const cached = await local.readLocalGeneration(uid, generationId);
+      return cached?.state?.eventos?.find(event => event.id === 'ev_remote_sync')?.titulo;
+    }, [UID, GENERATION])).toBe(UPDATED_TITLE);
+    await expect(page.locator('#modal-event')).toHaveClass(/open/);
+    await expect(page.locator('#event-titulo')).toHaveValue('Rascunho local');
+    expect(await page.evaluate(() =>
+      window.state.eventos.find(event => event.id === 'ev_remote_sync')?.titulo))
+      .toBe(INITIAL_TITLE);
+
+    await page.evaluate(() => {
+      window.__BACKGROUND_RENDER_DEFERRED__ = 0;
+      document.addEventListener('app:backgroundRenderDeferred', () => {
+        window.__BACKGROUND_RENDER_DEFERRED__ += 1;
+      });
+    });
+    await page.locator('#modal-event [data-action="close-modal"]').first().click();
+    await expect.poll(() => page.evaluate(() =>
+      window.state.eventos.find(event => event.id === 'ev_remote_sync')?.titulo))
+      .toBe(UPDATED_TITLE);
+    await expect(page.locator('#modal-event')).not.toHaveClass(/open/);
+    await expect.poll(() => page.evaluate(() => window.__BACKGROUND_RENDER_DEFERRED__))
+      .toBeGreaterThan(0);
+  });
 });

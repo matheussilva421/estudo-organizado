@@ -148,8 +148,14 @@ initSyncStatusUI();
 // NOTE: Sync status is now handled by sync-status-ui.js (imported above).
 // No longer trigger full re-renders on sync status changes.
 
-addCleanupListener(document, 'app:renderCurrentView', () => {
-  components.renderCurrentView();
+addCleanupListener(document, 'app:renderCurrentView', (event) => {
+  const background = event?.detail?.background === true;
+  const applied = components.renderCurrentView({ background });
+  if (background && applied === false) {
+    document.dispatchEvent(new CustomEvent('app:backgroundRenderDeferred', {
+      detail: event.detail,
+    }));
+  }
 });
 addCleanupListener(document, 'app:updateBadges', () => {
   components.updateBadges();

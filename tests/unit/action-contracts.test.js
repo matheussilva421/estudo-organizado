@@ -392,6 +392,7 @@ describe('data-action contracts', () => {
     const swSource = read('src/sw.js');
     const requiredModules = [
       './js/credentials.js',
+      './js/app/interaction-state.js',
       './js/logic/reta-final-portable.js',
       './js/logic/reta-final-import-compare.js',
       './js/logic/reta-final-schema.js',

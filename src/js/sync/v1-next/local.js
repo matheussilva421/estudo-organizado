@@ -1158,6 +1158,7 @@ export async function applyPublishedPlanRevision({
   uid,
   generationId,
   state: publishedState,
+  expectedState = null,
   now = new Date().toISOString(),
 } = {}) {
   validateScope(uid, generationId);
@@ -1178,6 +1179,12 @@ export async function applyPublishedPlanRevision({
           current.generationId !== generationId || current.verified !== true ||
           pointer?.generationId !== generationId || pointer.status !== 'ready') {
           failClosed('published plan cache');
+        }
+        if (expectedState) {
+          if (canonical(expectedState) !== canonical(current.state)) {
+            control.setResult(false);
+            return;
+          }
         }
         store.put({
           ...current,

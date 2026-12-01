@@ -251,6 +251,8 @@ function hasV1Runtime() {
 }
 
 function publishStatus(status) {
+  if (latestStatus && ['state', 'label', 'message', 'ariaLive', 'pendingCount', 'conflictCount']
+    .every(key => latestStatus[key] === status[key])) return;
   latestStatus = status;
   renderV1SyncStatusDom(status);
   if (typeof document === 'undefined') return;
@@ -317,7 +319,7 @@ function onPrimarySyncStatus(event) {
   if (detail.conflicts != null) {
     queueState.conflicts = Math.max(queueState.conflicts, positiveInteger(detail.conflicts));
   }
-  queueState.inFlight = workerBusy || status === 'synced';
+  queueState.inFlight = workerBusy;
   const eventStatus = deriveV1SyncStatus({
     outbox: {
       ...queueState,
@@ -333,7 +335,7 @@ function onPrimarySyncStatus(event) {
 }
 
 function onStateSaved(event) {
-  if (event?.detail?.metadataOnly === true && latestStatus?.pendingCount === 0) return;
+  if (event?.detail?.materialChanges === false && latestStatus?.pendingCount === 0) return;
   statusVersion += 1;
   if (event?.detail?.metadataOnly !== true) {
     remoteAckState = { acknowledged: false, at: null };

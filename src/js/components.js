@@ -34,6 +34,7 @@ import {
   _pomodoroMode,
 } from './logic.js?v=8.37';
 import { getActiveDashboardDiscCtx } from './state/dashboard-context.js?v=8.37';
+import { hasOpenModalOrFocusedViewElement } from './app/interaction-state.js?v=8.37';
 import {
   filterEventsBySelectedEdital,
   getFilteredActiveDisciplinas,
@@ -49,6 +50,9 @@ export { getDiscChartInstance, setDiscChartInstance, getPlanjChartInstance, setP
 
 // Module-level state
 let _cronoInterval = null;
+let _lastRenderedView = null;
+let _pendingHeavyRender = null;
+
 export function getCronoInterval() {
   return _cronoInterval;
 }
@@ -354,9 +358,10 @@ export function renderCronometro(el) {
 /**
  * Renderiza a view atual e faz cleanup de timers/charts
  */
-export function renderCurrentView() {
+export function renderCurrentView({ background = false } = {}) {
   // While the V1 first-access gate is active, no view may replace the gate.
   if (document.body?.classList?.contains('v1-sync-gated')) return;
+  if (background && hasOpenModalOrFocusedViewElement()) return false;
 
   // Bug 7: clean up cronometro interval when switching views
   if (currentView !== 'cronometro' && getCronoInterval()) {
@@ -383,6 +388,12 @@ export function renderCurrentView() {
 
   const el = document.getElementById('main-content');
   if (!el) return;
+
+  const view = currentView;
+  const previousScrollTop = background ? Number(el.scrollTop) || 0 : null;
+  const restoreBackgroundState = () => {
+    if (previousScrollTop !== null) el.scrollTop = previousScrollTop;
+  };
 
   // Keep a consistent vertical spacing rhythm between top-level blocks per view.
   el.classList.toggle('main-content-stack', currentView !== 'cronometro');
@@ -445,41 +456,57 @@ export function renderCurrentView() {
 
   // Show skeleton loader for heavy views, then render actual content
   const heavyViews = ['home', 'dashboard', 'editais', 'vertical', 'ciclo'];
+  const renderHeavyView = () => {
+    // The gate may have appeared while the skeleton was on screen.
+    if (document.body?.classList?.contains('v1-sync-gated')) return;
+    if (view === 'home') renderHome(el);
+    else if (view === 'dashboard') renderDashboard(el);
+    else if (view === 'editais') {
+      if (getActiveDashboardDiscCtx()) {
+        const ctx = getActiveDashboardDiscCtx();
+        import('./views.js?v=8.37').then(({ openDiscDashboard }) =>
+          openDiscDashboard(ctx.editaId, ctx.discId)
+        );
+      } else {
+        renderEditais(el);
+      }
+    } else if (view === 'vertical') renderVertical(el);
+    else if (view === 'ciclo') renderCiclo(el);
+    _lastRenderedView = view;
+    restoreBackgroundState();
+  };
 
-  if (heavyViews.includes(currentView)) {
-    // Show skeleton first for perceived performance
-    el.innerHTML = renderSkeletonLoader();
-
-    // Micro-delay to allow skeleton to render before heavy computation
-    setTimeout(() => {
-      // The gate may have appeared while the skeleton was on screen.
-      if (document.body?.classList?.contains('v1-sync-gated')) return;
-      if (currentView === 'home') renderHome(el);
-      else if (currentView === 'dashboard') renderDashboard(el);
-      else if (currentView === 'editais') {
-        if (getActiveDashboardDiscCtx()) {
-          const ctx = getActiveDashboardDiscCtx();
-          import('./views.js?v=8.37').then(({ openDiscDashboard }) =>
-            openDiscDashboard(ctx.editaId, ctx.discId)
-          );
-        } else {
-          renderEditais(el);
-        }
-      } else if (currentView === 'vertical') renderVertical(el);
-      else if (currentView === 'ciclo') renderCiclo(el);
-    }, 50);
+  if (heavyViews.includes(view)) {
+    if (_pendingHeavyRender !== null) clearTimeout(_pendingHeavyRender);
+    if (background || _lastRenderedView === view) {
+      _pendingHeavyRender = null;
+      renderHeavyView();
+    } else {
+      // Reserve the skeleton for the first meaningful load of this view.
+      el.innerHTML = renderSkeletonLoader();
+      _pendingHeavyRender = setTimeout(() => {
+        _pendingHeavyRender = null;
+        renderHeavyView();
+      }, 50);
+    }
   } else {
+    if (_pendingHeavyRender !== null) clearTimeout(_pendingHeavyRender);
+    _pendingHeavyRender = null;
+    _lastRenderedView = view;
     // Light views render immediately
-    if (currentView === 'med') return renderMED(el);
-    if (currentView === 'calendar') return renderCalendar(el);
-    if (currentView === 'revisoes') return renderRevisoes(el);
-    if (currentView === 'historico-sessoes') return renderHistoricoSessoes(el);
-    if (currentView === 'editais-anteriores') return renderEditaisAnteriores(el);
-    if (currentView === 'habitos') return renderHabitos(el);
-    if (currentView === 'config') return renderConfig(el);
-    if (currentView === 'cronometro') return renderCronometro(el);
-    if (currentView === 'banca-analyzer') return renderBancaAnalyzerModule(el);
-    if (currentView === 'pontos-fracos') return renderPontosFracos(el);
+    let result;
+    if (view === 'med') result = renderMED(el);
+    else if (view === 'calendar') result = renderCalendar(el);
+    else if (view === 'revisoes') result = renderRevisoes(el);
+    else if (view === 'historico-sessoes') result = renderHistoricoSessoes(el);
+    else if (view === 'editais-anteriores') result = renderEditaisAnteriores(el);
+    else if (view === 'habitos') result = renderHabitos(el);
+    else if (view === 'config') result = renderConfig(el);
+    else if (view === 'cronometro') result = renderCronometro(el);
+    else if (view === 'banca-analyzer') result = renderBancaAnalyzerModule(el);
+    else if (view === 'pontos-fracos') result = renderPontosFracos(el);
+    restoreBackgroundState();
+    return result;
   }
 }
 

@@ -777,13 +777,14 @@ describe('V1 next first access bootstrap', () => {
     const before = await local.readLocalGeneration('uid_removed', 'gen_a');
     const pointerBefore = await local.readV1GenerationPointer('uid_removed');
 
-    await bootstrap.reconcileRemoteDelta({
+    const result = await bootstrap.reconcileRemoteDelta({
       collection: 'eventos',
       entityId: 'ev_1',
       record: null,
       changeType: 'removed',
     });
 
+    expect(result).toEqual({ applied: false, reason: 'document-removed' });
     expect(await local.readV1GenerationPointer('uid_removed')).toEqual(pointerBefore);
     expect(await local.readLocalGeneration('uid_removed', 'gen_a')).toEqual(before);
     expect(local.getActiveV1Context()).toEqual({ uid: 'uid_removed', generationId: 'gen_a' });

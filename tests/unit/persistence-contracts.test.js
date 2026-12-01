@@ -132,6 +132,7 @@ describe('persistence contracts', () => {
       expect.objectContaining({
         touchLocalBackup: false,
         metadataOnly: true,
+        materialChanges: false,
       }),
     ]);
   });
