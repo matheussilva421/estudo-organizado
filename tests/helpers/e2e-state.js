@@ -127,4 +127,9 @@ export async function flushSaveAndReload(page) {
     await window.saveStateToDB?.();
   });
   await page.reload();
+  await page.waitForFunction(() => {
+    const content = document.getElementById('main-content');
+    return document.readyState !== 'loading' && Boolean(window.EstudoApp?.state) &&
+      Boolean(content?.innerHTML.trim()) && !content.querySelector?.('.loading-skeleton');
+  }, null, { timeout: 20_000 });
 }
