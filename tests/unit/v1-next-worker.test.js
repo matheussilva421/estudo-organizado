@@ -440,6 +440,7 @@ describe('V1 sync worker', () => {
 
   it('does not rebuild the UI for a delta already reflected in local state', async () => {
     local.getPendingOperations.mockResolvedValue([]);
+    store.state = { eventos: [] };
     bootstrap.reconcileRemoteDelta.mockResolvedValue({
       applied: false,
       reason: 'already-current',
@@ -453,6 +454,45 @@ describe('V1 sync worker', () => {
       entityId: 'ev_already_current',
       record: { opId: 'op_already_current' },
       baseline: false,
+    });
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(store.setState).not.toHaveBeenCalled();
+    expect(render).not.toHaveBeenCalled();
+    document.removeEventListener('app:renderCurrentView', render);
+  });
+
+  it('refreshes from shared IndexedDB when another tab leaves an own-echo pending', async () => {
+    local.getPendingOperations.mockResolvedValue([]);
+    local.readLocalGeneration.mockResolvedValue({
+      state: { eventos: [{ id: 'ev_tab_b', titulo: 'Salvo pela aba B' }] },
+      verified: true,
+    });
+    store.state = { eventos: [{ id: 'ev_tab_b', titulo: 'Aba B' }] };
+    bootstrap.reconcileRemoteDelta.mockResolvedValue({ applied: false, reason: 'pending' });
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+
+    await subscribed.handlers.onDelta({
+      collection: 'eventos', entityId: 'ev_tab_b', record: {}, baseline: false,
+    });
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(store.setState).toHaveBeenCalledOnce();
+    expect(store.setState.mock.calls[0][0].eventos[0].titulo).toBe('Salvo pela aba B');
+  });
+
+  it('does not render a pending delta when shared IndexedDB already matches memory', async () => {
+    const current = { eventos: [{ id: 'ev_same_tab', titulo: 'Igual' }] };
+    local.getPendingOperations.mockResolvedValue([]);
+    local.readLocalGeneration.mockResolvedValue({ state: current, verified: true });
+    store.state = structuredClone(current);
+    bootstrap.reconcileRemoteDelta.mockResolvedValue({ applied: false, reason: 'pending' });
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+    const render = vi.fn();
+    document.addEventListener('app:renderCurrentView', render);
+
+    await subscribed.handlers.onDelta({
+      collection: 'eventos', entityId: 'ev_same_tab', record: {}, baseline: false,
     });
     await vi.advanceTimersByTimeAsync(200);
 
@@ -560,11 +600,34 @@ describe('V1 sync worker', () => {
     await vi.advanceTimersByTimeAsync(200);
     expect(store.setState).toHaveBeenCalledOnce();
 
-    document.dispatchEvent(new FocusEvent('focusout'));
+    document.dispatchEvent(new globalThis.FocusEvent('focusout'));
     await vi.advanceTimersByTimeAsync(200);
 
     expect(store.setState).toHaveBeenCalledTimes(2);
     document.removeEventListener('app:renderCurrentView', onRender);
+  });
+
+  it('retries a deferred refresh when the editing surface closes without an event', async () => {
+    local.getPendingOperations.mockResolvedValue([]);
+    local.readLocalGeneration.mockResolvedValue({
+      state: { eventos: [{ id: 'ev_retry_deferred' }] }, verified: true,
+    });
+    let modalOpen = true;
+    vi.spyOn(document, 'querySelector').mockImplementation(selector =>
+      selector === '.modal-overlay.open' && modalOpen ? { id: 'modal-event' } : null
+    );
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+
+    await subscribed.handlers.onDelta({
+      collection: 'eventos', entityId: 'ev_retry_deferred', record: {}, baseline: false,
+    });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(store.setState).not.toHaveBeenCalled();
+
+    modalOpen = false;
+    await vi.advanceTimersByTimeAsync(1_200);
+
+    expect(store.setState).toHaveBeenCalledOnce();
   });
 
   it('preserves local timers when applying an unrelated remote delta', async () => {
@@ -954,5 +1017,21 @@ describe('V1 sync worker', () => {
       conflicts: 0,
     });
     expect(remote.applyRemoteOperation).not.toHaveBeenCalled();
+  });
+
+  it('stays free of outbox and render work for ten simulated idle minutes', async () => {
+    local.getPendingOperations.mockResolvedValue([]);
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+    store.setState.mockClear();
+    remote.applyRemoteOperation.mockClear();
+    const renders = vi.fn();
+    document.addEventListener('app:renderCurrentView', renders);
+
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+
+    expect(remote.applyRemoteOperation).not.toHaveBeenCalled();
+    expect(store.setState).not.toHaveBeenCalled();
+    expect(renders).not.toHaveBeenCalled();
+    document.removeEventListener('app:renderCurrentView', renders);
   });
 });

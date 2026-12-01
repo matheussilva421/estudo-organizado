@@ -350,6 +350,8 @@ offlineTest('importa e salva localmente mesmo depois de ficar offline', async ({
   }
 
   await page.reload();
-  const persisted = await readState(page);
-  expect(persisted.editais.at(-1)).toMatchObject({ nome: 'TRF Offline Local', arquivado: true });
+  await expect.poll(async () => (await readState(page)).editais.at(-1)).toMatchObject({
+    nome: 'TRF Offline Local',
+    arquivado: true,
+  });
 });

@@ -1,10 +1,13 @@
 import { expect, test } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createE2EState } from '../helpers/e2e-state.js';
 
 const UID = 'uid_e2e_sync';
 const GENERATION = 'gen_e2e_sync';
 const INITIAL_TITLE = 'DELTA INICIAL VERIFICADO';
 const UPDATED_TITLE = 'DELTA REMOTO EM TEMPO REAL';
+const IDLE_OBSERVATION_MS = Number(globalThis.process.env.V1_IDLE_MS || 500);
 
 function remoteState(title) {
   const state = createE2EState();
@@ -270,6 +273,7 @@ test.describe('V1 realtime worker', () => {
   test('does not rebuild or flash the current view when a repeated delta is already current', async ({
     page,
   }) => {
+    test.setTimeout(IDLE_OBSERVATION_MS + 30_000);
     await installHarness(page);
     await page.goto('/');
     await waitForWorker(page);
@@ -279,20 +283,85 @@ test.describe('V1 realtime worker', () => {
       window.state?.eventos?.find((event) => event.id === 'ev_remote_sync')?.titulo))
       .toBe(UPDATED_TITLE);
 
-    const mutations = await page.evaluate(async () => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Performance.enable');
+    const performanceBefore = await cdp.send('Performance.getMetrics');
+    const screenshotBefore = await page.screenshot();
+    const idleRequests = [];
+    const collectRequest = request => idleRequests.push(request.url());
+    page.on('request', collectRequest);
+    const metrics = await page.evaluate(async (idleObservationMs) => {
       const main = document.getElementById('main-content');
       let count = 0;
+      let skeletons = 0;
       const observer = new MutationObserver((records) => { count += records.length; });
+      const longTasks = [];
+      const performanceObserver = new globalThis.PerformanceObserver((list) => {
+        longTasks.push(...list.getEntries().map(entry => entry.duration));
+      });
       observer.observe(main, { childList: true, subtree: true, characterData: true });
+      performanceObserver.observe({ entryTypes: ['longtask'] });
+      const memoryBefore = performance.memory?.usedJSHeapSize ?? null;
+      for (const status of ['queued', 'syncing', 'synced', 'offline', 'conflict-paused']) {
+        document.dispatchEvent(new CustomEvent('app:primarySyncStatus', {
+          detail: { mode: 'v1', status, pending: 0, conflicts: 0 },
+        }));
+      }
+      document.dispatchEvent(new CustomEvent('app:primarySyncStatus', {
+        detail: { mode: 'v1', status: 'synced', acked: 1, pending: 0, conflicts: 0 },
+      }));
       for (let index = 0; index < 20; index += 1) {
         await window.__V1_EMIT_REMOTE_DELTA__();
       }
-      await new Promise(resolve => setTimeout(resolve, 300));
+      await new Promise(resolve => setTimeout(resolve, idleObservationMs));
+      skeletons = document.querySelectorAll('#main-content .loading-skeleton').length;
       observer.disconnect();
-      return count;
-    });
+      performanceObserver.disconnect();
+      return {
+        mutations: count,
+        skeletons,
+        longTasks,
+        memoryBefore,
+        memoryAfter: performance.memory?.usedJSHeapSize ?? null,
+        applyCalls: window.__V1_REMOTE_CALLS__.applyRemoteOperation,
+      };
+    }, IDLE_OBSERVATION_MS);
+    page.off('request', collectRequest);
+    const screenshotAfter = await page.screenshot();
+    const performanceAfter = await cdp.send('Performance.getMetrics');
+    const cdpMetrics = values => Object.fromEntries(
+      values.metrics
+        .filter(metric => ['TaskDuration', 'ScriptDuration', 'LayoutCount',
+          'RecalcStyleCount', 'JSHeapUsedSize', 'Nodes'].includes(metric.name))
+        .map(metric => [metric.name, metric.value])
+    );
+    mkdirSync('output/v1-sync-ui-evidence', { recursive: true });
+    writeFileSync('output/v1-sync-ui-evidence/before-idle.png', screenshotBefore);
+    writeFileSync('output/v1-sync-ui-evidence/after-idle.png', screenshotAfter);
+    const digest = value => createHash('sha256').update(value).digest('hex');
 
-    expect(mutations).toBe(0);
+    const evidence = {
+      generatedAt: new Date().toISOString(),
+      idleObservationMs: IDLE_OBSERVATION_MS,
+      statusEvents: 6,
+      repeatedDeltas: 20,
+      requestsDuringIdle: idleRequests,
+      screenshots: {
+        beforeSha256: digest(screenshotBefore),
+        afterSha256: digest(screenshotAfter),
+        identical: screenshotBefore.equals(screenshotAfter),
+      },
+      cdpBefore: cdpMetrics(performanceBefore),
+      cdpAfter: cdpMetrics(performanceAfter),
+      ...metrics,
+    };
+    writeFileSync('output/v1-sync-ui-evidence/browser-idle-metrics.json',
+      `${JSON.stringify(evidence, null, 2)}\n`, 'utf8');
+
+    expect(metrics.mutations).toBe(0);
+    expect(metrics.skeletons).toBe(0);
+    expect(metrics.applyCalls).toBe(0);
+    expect(idleRequests).toEqual([]);
   });
 
   test('does not replace an open form before the deferred remote refresh', async ({ page }) => {

@@ -29,6 +29,7 @@ import {
 } from './bootstrap.js';
 import { preserveLocalOperationalState } from './backup-codec.js';
 import { hasOpenModalOrEditableFocus } from '../../app/interaction-state.js?v=8.37';
+import { stableStringify } from '../../store/normalize-state.js?v=8.37';
 
 const BATCH_LIMIT = 25;
 const EVENT_DEBOUNCE_MS = 75;
@@ -184,6 +185,7 @@ async function refreshFromCachedState(entry) {
   if (!isActive(entry)) return;
   if (hasOpenModalOrEditableFocus()) {
     entry.refreshDeferred = true;
+    scheduleDeferredRefresh(entry);
     return;
   }
   try {
@@ -204,10 +206,14 @@ async function refreshFromCachedState(entry) {
     if (!isActive(entry) || !cached?.state) return;
     if (hasOpenModalOrEditableFocus()) {
       entry.refreshDeferred = true;
+      scheduleDeferredRefresh(entry);
       return;
     }
+    const nextState = preserveLocalOperationalState(cached.state, state);
     entry.refreshDeferred = false;
-    setState(preserveLocalOperationalState(cached.state, state));
+    entry.deferredRefreshAttempts = 0;
+    if (stableStringify(nextState) === stableStringify(state)) return;
+    setState(nextState);
     noteV1ChangeBaseline(state);
     if (typeof document !== 'undefined') {
       document.dispatchEvent(new CustomEvent('app:renderCurrentView', {
@@ -233,10 +239,15 @@ function scheduleDeferredRefresh(entry) {
   clearTimer(entry, 'deferredRefreshTimer');
   entry.deferredRefreshTimer = setTimeout(() => {
     entry.deferredRefreshTimer = null;
-    if (isActive(entry) && !hasOpenModalOrEditableFocus()) {
-      void refreshFromCachedState(entry);
+    if (!isActive(entry) || !entry.refreshDeferred) return;
+    if (hasOpenModalOrEditableFocus()) {
+      entry.deferredRefreshAttempts = (Number(entry.deferredRefreshAttempts) || 0) + 1;
+      if (entry.deferredRefreshAttempts <= 5) scheduleDeferredRefresh(entry);
+      return;
     }
-  }, EVENT_DEBOUNCE_MS);
+    entry.deferredRefreshAttempts = 0;
+    void refreshFromCachedState(entry);
+  }, entry.deferredRefreshAttempts ? retryDelay(entry.deferredRefreshAttempts) : EVENT_DEBOUNCE_MS);
 }
 
 function schedulePlanRetry(entry, delta) {
@@ -332,7 +343,9 @@ async function handleDelta(entry, delta) {
     uid: entry.uid,
     generationId: entry.generationId,
   });
-  if (outcome?.applied !== false) scheduleDeltaRefresh(entry);
+  if (outcome?.applied !== false || !delta.baseline) {
+    scheduleDeltaRefresh(entry);
+  }
 }
 
 function pauseForAuth(entry, reason) {
@@ -704,8 +717,14 @@ function attachListeners(entry) {
   entry.onVisibility = () => {
     if (document.visibilityState === 'visible') fireDrain(entry, 'visible');
   };
-  entry.onUiIdle = () => scheduleDeferredRefresh(entry);
-  entry.onFocusOut = () => scheduleDeferredRefresh(entry);
+  entry.onUiIdle = () => {
+    entry.deferredRefreshAttempts = 0;
+    scheduleDeferredRefresh(entry);
+  };
+  entry.onFocusOut = () => {
+    entry.deferredRefreshAttempts = 0;
+    scheduleDeferredRefresh(entry);
+  };
   entry.onRenderDeferred = () => { entry.refreshDeferred = true; };
   document.addEventListener('stateSaved', entry.onStateSaved);
   window.addEventListener('online', entry.onOnline);
@@ -748,6 +767,7 @@ export async function startV1Sync({ uid, generationId, remoteApi, authFailure } 
     listenerTimer: null,
     refreshTimer: null,
     deferredRefreshTimer: null,
+    deferredRefreshAttempts: 0,
     refreshDeferred: false,
     listenerAttempts: 0,
     planRetryTimer: null,
