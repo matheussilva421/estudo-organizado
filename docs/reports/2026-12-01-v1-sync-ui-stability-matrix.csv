@@ -20,5 +20,5 @@ fluxo,auditoria,evidencia_local,estado
 "Inicialização e migrações","bootstrap e migrações","suíte unitária","PASS local"
 "Autenticação e reconexão","troca de UID, ACK e retry","E2E + unitário","PASS local"
 "Service Worker","precache, offline e versão","E2E offline + precache","PASS local"
-"Firestore Emulator","regras e integração","CLI/Java ausentes","NOT_RUN"
+"Firestore Emulator","regras e integração","8 arquivos / 44 testes","PASS local"
 "Produção","deploy e dados reais","sem autorização","NOT_RUN"

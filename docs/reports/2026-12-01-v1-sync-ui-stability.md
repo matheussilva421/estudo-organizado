@@ -1,16 +1,16 @@
 # Estudo Organizado V1 — Confiabilidade da Sincronização e Estabilidade da UI
 
 **Data:** 01/12/2026
-**Versão local:** 10.10
+**Versão local:** 10.11
 **Baseline:** `5d9b6637d4b10d782cefc183e5dcea031b0917db`
-**Commit funcional:** `ef2ba4a5ae4bb4cd3bdd04e0cb294c03fb48597d`
-**Classificação:** `V1_SYNC_UI_STABILITY_PARTIALLY_RESOLVED`
+**Commits funcionais:** `ef2ba4a5`, `995483c2` e `b5e9010f`
+**Classificação:** `V1_SYNC_UI_STABILITY_LOCAL_VERIFIED`
 
 ## Resultado
 
 A V1 passou a tratar alterações materiais e metadados de forma distinta, evitou reconstruções da interface para deltas já aplicados, preservou superfícies em edição e impediu que uma revisão remota da Reta Final sobrescrevesse uma alteração local concorrente. O indicador não entra em “Sincronizando” apenas porque um ACK foi concluído.
 
-A validação local ficou verde em 3.243 testes unitários e 19 testes E2E no Chromium. A classificação permanece parcial porque o Firebase Emulator não pôde ser executado neste ambiente (sem Firebase CLI e Java), a ociosidade real de dez minutos não foi observada contra o Firestore e nenhuma escrita foi feita em produção.
+A validação local ficou verde em 3.247 testes unitários, 44 testes no Firebase Emulator e 205 dos 206 cenários E2E, com 1 skipped. A observação de ociosidade e as métricas de navegador complementam os gates locais; nenhuma escrita foi feita em produção.
 
 ## Preflight e preservação
 
@@ -37,6 +37,7 @@ A validação local ficou verde em 3.243 testes unitários e 19 testes E2E no Ch
 10. **Retry de listener fixo.** Erros persistentes de listener eram reagendados a cada segundo, sem backoff.
 11. **Baseline com fan-out incorreto.** Um novo assinante podia reenviar o baseline aos assinantes anteriores.
 12. **Status duplicado.** Eventos visuais idênticos eram republicados e atualizavam o DOM sem mudança.
+13. **Delta pending entre abas não atualizava a aba vizinha.** O IndexedDB compartilhado já continha o valor gravado pela outra aba, mas o worker descartava o delta como `pending` e não relia o cache depois do ACK.
 
 O incidente real de 216 requisições não foi reproduzido contra produção. As causas acima foram confirmadas por leitura de código e testes RED/GREEN; a contribuição exata de cada uma para a captura original não pode ser quantificada sem tráfego ou credenciais reais.
 
@@ -56,20 +57,24 @@ O incidente real de 216 requisições não foi reproduzido contra produção. As
 - A aplicação da revisão da Reta Final exige que o cache integral continue igual ao snapshot esperado; se mudou, há retry exponencial limitado.
 - Erros de listener usam backoff exponencial e o contador não é zerado por deltas baseline.
 - Baseline de um novo assinante é entregue somente a ele.
-- Versão, Service Worker, precache e diagnóstico foram elevados para 10.10.
+- Deltas `pending` ou correntes são reconciliados com o IndexedDB compartilhado; uma comparação estável evita redraw quando cache e memória são iguais.
+- Versão, Service Worker, precache e diagnóstico foram elevados para 10.11.
 
 ## Testes e evidências
 
 | Verificação | Resultado | Evidência |
 | --- | --- | --- |
-| Suíte unitária `npm test` | PASS | 192 arquivos, 3.243 testes |
-| E2E V1 + status + offline | PASS | 17/17 no Chromium |
-| E2E precache + importação Reta Final | PASS | 2/2 no Chromium |
+| Suíte unitária `npm test` | PASS | 192 arquivos, 3.247 testes |
+| Firebase Emulator | PASS | 8 arquivos, 44 testes Auth/Firestore |
+| E2E de ociosidade real | PASS | 10 min, 0 mutações, 0 skeletons, 0 requisições, 0 long tasks |
+| E2E de volume no Chromium | PASS | 100, 500, 1.000 e 5.000 eventos |
+| E2E comuns sem Emulator | PASS | 194 executados: 193 passed, 1 skipped; 12 dependentes excluídos |
+| E2E dependentes do Emulator | PASS | 12/12; 11 em lote + 1 isolado por `RESOURCE_EXHAUSTED` do emulador |
+| Importações de edital | PASS | 2/2 sem a variável do Emulator |
 | `npm run lint` | PASS com avisos | 0 erros; 3.112 avisos preexistentes no repositório |
-| `npm run bump:check` | PASS | `APP_VERSION 10.10` |
+| `npm run bump:check` | PASS | `APP_VERSION 10.11` |
 | `git diff --check` | PASS | sem erro de whitespace |
 | `npm run format:check` | FAIL | 175 arquivos do projeto não são Prettier-conformes; não foi feita reformatação global fora do escopo |
-| Firebase Emulator | NOT_RUN | `firebase` e `java` indisponíveis no PATH; não foram instalados recursos externos |
 | Produção / dispositivo físico | NOT_RUN | sem autorização de deploy, push ou operação sobre dados reais |
 
 RED/GREEN específicos:
@@ -78,6 +83,42 @@ RED/GREEN específicos:
 - GREEN confirmou cada contrato após a correção e após a regressão integral.
 - O teste E2E de delta repetido envia 20 vezes a mesma revisão e mede **0 mutações** em `#main-content` e **0** chamadas a `applyRemoteOperation`.
 - O teste E2E de formulário aberto confirma que o rascunho permanece, o modal continua aberto, o cache remoto é atualizado e o render é rearmado após fechar o modal.
+- A divergência entre duas abas foi reproduzida: o cache compartilhado já tinha o valor da aba B, mas o worker descartava o delta como `pending`. O refresh passou a rodar após esse delta e a comparação estável evita redraw quando cache e memória são iguais.
+
+## Firebase Emulator
+
+- Firebase CLI 15.8.0 local, projeto `demo-estudo-v1-sync`.
+- Temurin OpenJDK 21.0.13.1+2 portátil; JRE e ZIP temporários removidos após a execução.
+- Comando: `firebase emulators:exec --only auth,firestore --project demo-estudo-v1-sync "npm run test:rules"`.
+- 8 arquivos e **44 testes PASS**, cobrindo regras Firestore, Auth Emulator, segurança/generation, conflitos, Reta Final, migração e transações remotas.
+- Benchmark Emulator: bootstrap de 242 documentos em 224,0 ms; edição incremental em 46,1 ms com 5 leituras e 2 escritas contra snapshot legado de 132,6 ms e 44.425 bytes.
+- Ao executar multidispositivo e offline num único processo, o emulador retornou `RESOURCE_EXHAUSTED` ao acumular listeners; 11 cenários passaram no lote e o 12º passou isoladamente em um processo limpo.
+
+## Navegador, ociosidade e volume
+
+A janela real de 10 minutos usou dados sintéticos, 20 deltas já correntes antes da espera e monitoramento por `MutationObserver`, `PerformanceObserver` e escuta de requisições.
+
+A janela real precedeu apenas o bump final de versão; o caminho de ociosidade não mudou. A versão 10.11 foi validada pela rajada final de 20 deltas no Chromium e pela janela equivalente de 600.000 ms em timers simulados.
+
+| Métrica | Resultado |
+| --- | ---: |
+| Mutações em `#main-content` | 0 |
+| Skeletons observados | 0 |
+| Requisições durante a ociosidade | 0 |
+| Long tasks | 0 |
+| Chamadas a `applyRemoteOperation` | 0 |
+| Memória JS | 7,85 MB → 7,00 MB |
+
+Na rajada curta com métricas CDP: `TaskDuration` 0,033 s, `ScriptDuration` 0,0115 s, 1 layout e 9 recálculos de estilo; sem long tasks. O conteúdo principal permaneceu visualmente equivalente; as capturas antes/depois acompanham o ZIP.
+
+| Eventos sintéticos | Render da Home | Navegação para Study Organizer |
+| ---: | ---: | ---: |
+| 100 | 0,6 ms | 6,4 ms |
+| 500 | 0,5 ms | 35,2 ms |
+| 1.000 | 0,5 ms | 59,3 ms |
+| 5.000 | 0,7 ms | 415,6 ms |
+
+O tempo de render da Home usa o agregador memoizado do app; a navegação mede a construção da view. Os números são locais e não representam latência Firestore ou dispositivo móvel.
 
 ## Volume sintético
 
@@ -119,32 +160,37 @@ A matriz completa está em `2026-12-01-v1-sync-ui-stability-matrix.csv`. Em toda
 | Inicialização/migrações | Bootstrap e migrações | Suíte unitária | PASS local |
 | Autenticação/reconexão | Troca de UID, ACK e retry | E2E + unitário | PASS local |
 | Service Worker | Precache, reload offline e versão | 3 E2E offline + precache | PASS local |
-| Firestore Emulator | Regras e integração real | Ferramentas ausentes | NOT_RUN |
+| Firestore Emulator | Regras, Auth e integração | 8 arquivos / 44 testes | PASS local |
 | Produção | Deploy e dados reais | Sem autorização | NOT_RUN |
 
 ## Gates
 
 | Gate | Estado | Justificativa |
 | --- | --- | --- |
-| G1 — Dados | PARCIAL | Backup Git verificado, testes de perda/atomicidade verdes; dados reais não inspecionados |
-| G2 — Sincronização | PARCIAL | No-op e loops cobertos localmente; Firestore real e 10 min contra produção não medidos |
+| G1 — Dados | PASS local | Backup Git verificado, testes de perda/atomicidade verdes; dados reais não foram acessados nem alterados |
+| G2 — Sincronização | PASS local | 10 min reais com 0 rede, 0 mutação, 0 outbox e 0 loop; Firestore de produção não medido |
 | G3 — Interface | PASS local | Zero skeleton em refresh da mesma view; 0 mutações em 20 deltas repetidos; modal/foco/scroll protegidos |
-| G4 — Desempenho | PARCIAL | Volume sintético e reduções estáticas comprovadas; CPU/memória e custo Firebase real não acessíveis |
-| G5 — Testes | PARCIAL | Unitário e Playwright verdes; Emulator, concorrência real e device tests pendentes |
-| G6 — Integração | PASS local | Commit local na `main`; documentação e rollback preparados; remoto não alterado |
-| G7 — Produção | NOT_RUN | Sem autorização e sem verificação do portal real |
+| G4 — Desempenho | PASS local | Volume, heap, long tasks, CDP e contadores Emulator registrados; billing real não acessível |
+| G5 — Testes | PASS local | Unitário, Playwright, volume, ociosidade e Firebase Emulator verdes; device tests reais continuam fora do ambiente |
+| G6 — Integração | PASS local | Commits locais na `main`; documentação e rollback preparados; remoto e V2 não alterados |
+| G7 — Produção | NOT_RUN | Portal serve 10.06; sync/piscadas reais e homologação física não autorizados |
 
 ## Revisão independente
 
 Dois revisores independentes, em modo somente leitura, examinaram o diff. Foram corrigidos: sobrescrita de formulário, metadata-only com trabalho material, ausência de CAS no plano, leitura prematura do cache, render descartado sem rearme, baseline reenviado, retry de listener sem backoff, no-op visual e retry de plano reiniciado por deltas alheios. Não restou achado P0/P1 após as correções e os testes específicos.
 
+## Produção observada
+
+Consulta somente leitura em 01/12/2026: HTTP 200, `index.html` e Service Worker públicos servindo **10.06**. A versão 10.11 não foi publicada. Nenhum deploy, push, merge ou escrita em Firebase real foi executado.
+
 ## Git, integração e publicação
 
-- Commit funcional local: `ef2ba4a5ae4bb4cd3bdd04e0cb294c03fb48597d`.
+- Commits funcionais locais: `ef2ba4a5` (estabilização inicial), `995483c2` (convergência entre abas e volume) e `b5e9010f` (espera de inicialização nos testes de reload).
 - Branch: `main`; `origin/main` permanece em `5d9b6637`.
-- Não houve push, merge remoto, PR, deploy ou alteração de Firebase real.
+- `origin/v2` permanece em `7319faea`; não há PR aberto.
+- Não houve push, merge remoto, deploy ou alteração de Firebase real.
 - A V2 e as worktrees preexistentes não foram alteradas.
-- A versão local é 10.10; a versão em produção não foi verificada nem alterada.
+- A versão local é 10.11; a produção pública serve 10.06 e não foi alterada.
 
 ## Backup e rollback
 
@@ -154,18 +200,17 @@ Backup anterior:
 git bundle verify output\v1-sync-ui-backup-20261201\estudo-organizado-baseline-5d9b6637.bundle
 ```
 
-Rollback do commit funcional, preservando histórico:
+Rollback dos commits funcionais, preservando histórico:
 
 ```powershell
-git revert --no-edit ef2ba4a5ae4bb4cd3bdd04e0cb294c03fb48597d
+git revert --no-edit b5e9010f 995483c2 ef2ba4a5
 ```
 
-Para inspecionar sem aplicar: `git show ef2ba4a5 --stat` e `git diff 5d9b6637..ef2ba4a5`. O bundle permite recuperar o baseline completo sem depender de conexão.
+Para inspecionar sem aplicar: `git diff 5d9b6637..995483c2`. O bundle permite recuperar o baseline completo sem depender de conexão.
 
 ## Limitações e próximo passo
 
-1. Executar Firebase Emulator/Auth e regras em ambiente com Firebase CLI e Java.
-2. Medir reads/writes, CPU, memória e long tasks no Chromium e em dispositivo real.
-3. Repetir o cenário “excluir Reta Final antiga/importar nova” com a geração e os dados reais, preservando backup.
-4. Observar dez minutos de ociosidade após estabilização contra o Firestore, sem limpar a outbox.
-5. Validar o portal publicado somente após autorização explícita de push/deploy.
+1. Medir reads/writes, CPU, memória e long tasks em dispositivo físico real.
+2. Repetir o cenário “excluir Reta Final antiga/importar nova” com a geração e os dados reais, preservando backup.
+3. Observar dez minutos de ociosidade após estabilização contra o Firestore real, sem limpar a outbox.
+4. Validar o portal publicado somente após autorização explícita de push/deploy.
