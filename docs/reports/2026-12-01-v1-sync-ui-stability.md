@@ -10,7 +10,7 @@
 
 A V1 passou a tratar alterações materiais e metadados de forma distinta, evitou reconstruções da interface para deltas já aplicados, preservou superfícies em edição e impediu que uma revisão remota da Reta Final sobrescrevesse uma alteração local concorrente. O indicador não entra em “Sincronizando” apenas porque um ACK foi concluído.
 
-A validação local ficou verde em 3.247 testes unitários, 44 testes no Firebase Emulator e 205 dos 206 cenários E2E, com 1 skipped. A observação de ociosidade e as métricas de navegador complementam os gates locais; nenhuma escrita foi feita em produção.
+A validação local ficou verde em 3.247 testes unitários, 44 testes no Firebase Emulator e nos 206 cenários E2E. A execução foi dividida por ambiente: 193 cenários comuns passaram, 1 cenário nativo ficou skipped sem Auth Emulator e passou ao ser repetido com o Emulator, e 12 cenários multi-dispositivo/offline passaram no Emulator. A observação de ociosidade e as métricas de navegador complementam os gates locais; nenhuma escrita foi feita em produção.
 
 ## Preflight e preservação
 
@@ -70,7 +70,9 @@ O incidente real de 216 requisições não foi reproduzido contra produção. As
 | E2E de volume no Chromium | PASS | 100, 500, 1.000 e 5.000 eventos |
 | E2E comuns sem Emulator | PASS | 194 executados: 193 passed, 1 skipped; 12 dependentes excluídos |
 | E2E dependentes do Emulator | PASS | 12/12; 11 em lote + 1 isolado por `RESOURCE_EXHAUSTED` do emulador |
-| Importações de edital | PASS | 2/2 sem a variável do Emulator |
+| Native SDK repetido com Emulator | PASS | 1/1; o cenário skipped da passagem comum passou com Auth Emulator |
+| Cobertura E2E cumulativa | PASS | 206/206 cenários aprovados em execução dividida por ambiente |
+| Importações de edital | PASS | 9/9 sem a variável do Emulator |
 | `npm run lint` | PASS com avisos | 0 erros; 3.112 avisos preexistentes no repositório |
 | `npm run bump:check` | PASS | `APP_VERSION 10.11` |
 | `git diff --check` | PASS | sem erro de whitespace |
@@ -185,7 +187,7 @@ Consulta somente leitura em 01/12/2026: HTTP 200, `index.html` e Service Worker 
 
 ## Git, integração e publicação
 
-- Commits funcionais locais: `ef2ba4a5` (estabilização inicial), `995483c2` (convergência entre abas e volume) e `b5e9010f` (espera de inicialização nos testes de reload).
+- Commits funcionais locais: `ef2ba4a5` (estabilização inicial), `995483c2` (convergência entre abas e volume) e `b5e9010f` (espera de inicialização nos testes de reload). Os commits documentais registram auditoria, métricas e esta consolidação.
 - Branch: `main`; `origin/main` permanece em `5d9b6637`.
 - `origin/v2` permanece em `7319faea`; não há PR aberto.
 - Não houve push, merge remoto, deploy ou alteração de Firebase real.
@@ -200,13 +202,13 @@ Backup anterior:
 git bundle verify output\v1-sync-ui-backup-20261201\estudo-organizado-baseline-5d9b6637.bundle
 ```
 
-Rollback dos commits funcionais, preservando histórico:
+Rollback de todos os commits locais desde o baseline, preservando histórico:
 
 ```powershell
-git revert --no-edit b5e9010f 995483c2 ef2ba4a5
+git revert --no-edit 5d9b6637..HEAD
 ```
 
-Para inspecionar sem aplicar: `git diff 5d9b6637..995483c2`. O bundle permite recuperar o baseline completo sem depender de conexão.
+Para inspecionar sem aplicar: `git diff 5d9b6637..HEAD`. O bundle permite recuperar o baseline completo sem depender de conexão.
 
 ## Limitações e próximo passo
 
