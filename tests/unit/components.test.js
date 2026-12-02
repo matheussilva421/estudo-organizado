@@ -356,6 +356,28 @@ describe('components.js', () => {
       expect(contentEl.innerHTML).toBe('conteúdo preservado');
     });
 
+    it('sinaliza ao worker quando adia uma renderização de fundo', () => {
+      const contentEl = { innerHTML: 'conteúdo preservado', scrollTop: 0, classList: { toggle: vi.fn() } };
+      global.document.getElementById = vi.fn((id) => {
+        if (id === 'topbar-title') return { textContent: '' };
+        if (id === 'topbar-date') return { innerHTML: '' };
+        if (id === 'topbar-actions') return { innerHTML: '' };
+        if (id === 'main-content') return contentEl;
+        return null;
+      });
+      global.document.querySelector = vi.fn(() => null);
+      global.document.activeElement = {
+        tagName: 'BUTTON',
+        closest: selector => selector === '#main-content' ? contentEl : null,
+      };
+      global.document.dispatchEvent.mockClear();
+
+      expect(components.renderCurrentView({ background: true })).toBe(false);
+      expect(global.document.dispatchEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'app:backgroundRenderDeferred' }),
+      );
+    });
+
     it('preserva scroll em atualização de fundo quando não há edição ativa', async () => {
       const contentEl = { innerHTML: '', scrollTop: 0, classList: { toggle: vi.fn() } };
       global.document.getElementById = vi.fn((id) => {

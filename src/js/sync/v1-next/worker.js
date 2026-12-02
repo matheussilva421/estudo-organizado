@@ -209,10 +209,46 @@ async function refreshFromCachedState(entry) {
       scheduleDeferredRefresh(entry);
       return;
     }
+    let savePendingAfterRead = false;
+    try {
+      savePendingAfterRead = Boolean(store.saveTimeout);
+    } catch {
+      // A partial test double may not expose the save surface.
+    }
+    if (savePendingAfterRead) {
+      // A local edit scheduled its save while the cache was being read. Do not
+      // replace memory with that older snapshot. Persist the current memory
+      // first so the retry reads a cache that already contains the edit.
+      if (typeof store.saveStateToDB === 'function') {
+        try {
+          await store.saveStateToDB();
+        } catch {
+          emitStatus(entry, 'degraded', { reason: 'V1_LOCAL_REFRESH_SAVE_FAILED' });
+          return;
+        }
+        if (!isActive(entry)) return;
+      }
+      entry.refreshDeferred = true;
+      scheduleDeferredRefresh(entry);
+      return;
+    }
     const nextState = preserveLocalOperationalState(cached.state, state);
+    if (stableStringify(nextState) === stableStringify(state)) {
+      if (entry.refreshDeferred) {
+        // The state was already applied, but the view rejected that background
+        // render. Re-emit it now that the interaction has finished.
+        entry.refreshDeferred = false;
+        entry.deferredRefreshAttempts = 0;
+        if (typeof document !== 'undefined') {
+          document.dispatchEvent(new CustomEvent('app:renderCurrentView', {
+            detail: { background: true, source: 'v1-sync' },
+          }));
+        }
+      }
+      return;
+    }
     entry.refreshDeferred = false;
     entry.deferredRefreshAttempts = 0;
-    if (stableStringify(nextState) === stableStringify(state)) return;
     setState(nextState);
     noteV1ChangeBaseline(state);
     if (typeof document !== 'undefined') {
@@ -286,6 +322,10 @@ async function handleDelta(entry, delta) {
     if (delta.entityId === 'retaFinalRevision') {
       const cached = await readLocalGeneration(entry.uid, entry.generationId);
       if (cached?.state && pointerAlreadyMatchesLocal(delta.record, cached.state)) {
+        // Another tab may already have persisted the revision while this tab
+        // still holds the previous plan in memory. Let the stable comparison
+        // refresh memory without fetching the revision again.
+        scheduleDeltaRefresh(entry);
         return;
       }
       const remote = await entry.remoteApi.fetchPlanRevision(

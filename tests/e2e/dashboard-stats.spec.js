@@ -220,4 +220,35 @@ test.describe('Dashboard Discipline Stats', () => {
     });
     expect(totalHours).toBe(5);
   });
+
+  test('preserves the discipline dashboard scroll during a background render', async ({ page }) => {
+    const state = createE2EState();
+    await seedLegacyState(page, state);
+    await page.goto('/');
+    await page.click('[data-view="editais"]');
+    await expect(page.locator('#topbar-title')).toHaveText('Editais', { timeout: 10000 });
+    await expect(page.locator('[data-action="open-disc-dashboard"]').first()).toBeVisible();
+
+    await page.evaluate(() => {
+      document.querySelector('[data-action="open-disc-dashboard"][data-disc-id="disc_1"]')?.click();
+    });
+    await expect(page.locator('#main-content .disc-dashboard-shell')).toBeVisible({ timeout: 10000 });
+
+    const scrollBefore = await page.evaluate(() => {
+      const main = document.getElementById('main-content');
+      main.scrollTop = 120;
+      return main.scrollTop;
+    });
+    expect(scrollBefore).toBeGreaterThan(0);
+
+    await page.evaluate(() => {
+      document.dispatchEvent(new CustomEvent('app:renderCurrentView', {
+        detail: { background: true, source: 'e2e-scroll' },
+      }));
+    });
+    await page.waitForTimeout(300);
+
+    await expect.poll(() => page.evaluate(() =>
+      document.getElementById('main-content').scrollTop)).toBe(scrollBefore);
+  });
 });

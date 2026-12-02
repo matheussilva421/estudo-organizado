@@ -1,17 +1,17 @@
 # Handoff — V1 Sync/UI Stability
 
-**Commits funcionais:** `ef2ba4a5`, `995483c2`, `b5e9010f`
-**Versão:** 10.11
+**Commits funcionais:** `ef2ba4a5`, `995483c2`, `b5e9010f` e o commit de revisão final
+**Versão:** 10.12
 **Branch:** `main`, à frente de `origin/main` (`5d9b6637`).
 
 ## Estado
 
 - Implementação local concluída e revisada.
-- Suíte unitária: 192 arquivos, 3.247 testes PASS.
+- Suíte unitária: 192 arquivos, 3.250 testes PASS.
 - Firebase Emulator: 8 arquivos, 44 testes PASS.
-- E2E: 206/206 cenários PASS em execução dividida. Na passagem comum, 193 passaram e 1 cenário nativo ficou skipped sem Auth Emulator; ele passou ao ser repetido com o Emulator. Os 12 cenários multi-dispositivo/offline passaram no Emulator.
+- E2E: 207/207 cenários PASS em execução dividida. Na passagem comum, 194 passaram; 12 dependentes do Emulator foram repetidos com o Emulator; o cenário nativo skipped passou com Auth Emulator; os 12 multi-dispositivo/offline passaram.
 - Importação de edital sem variável de Emulator: 9/9 PASS.
-- Ociosidade real de 10 min: 0 mutações, 0 skeletons, 0 requisições, 0 long tasks.
+- Ociosidade real de 10 min na build final 10.12: 0 mutações, 0 skeletons, 0 requisições, 0 long tasks, 0 `applyRemoteOperation`; capturas idênticas.
 - Volume sintético: 100 a 5.000 eventos; 5.000 navegam em ~416 ms no Chromium local.
 - Sem push, deploy, PR ou escrita em Firebase real.
 - Homologação em dispositivo físico e produção continuam pendentes; a produção serve 10.06.

@@ -1,16 +1,16 @@
 # Estudo Organizado V1 — Confiabilidade da Sincronização e Estabilidade da UI
 
 **Data:** 01/12/2026
-**Versão local:** 10.11
+**Versão local:** 10.12
 **Baseline:** `5d9b6637d4b10d782cefc183e5dcea031b0917db`
-**Commits funcionais:** `ef2ba4a5`, `995483c2` e `b5e9010f`
+**Commits funcionais:** `ef2ba4a5`, `995483c2`, `b5e9010f` e o commit de revisão final desta entrega
 **Classificação:** `V1_SYNC_UI_STABILITY_LOCAL_VERIFIED`
 
 ## Resultado
 
 A V1 passou a tratar alterações materiais e metadados de forma distinta, evitou reconstruções da interface para deltas já aplicados, preservou superfícies em edição e impediu que uma revisão remota da Reta Final sobrescrevesse uma alteração local concorrente. O indicador não entra em “Sincronizando” apenas porque um ACK foi concluído.
 
-A validação local ficou verde em 3.247 testes unitários, 44 testes no Firebase Emulator e nos 206 cenários E2E. A execução foi dividida por ambiente: 193 cenários comuns passaram, 1 cenário nativo ficou skipped sem Auth Emulator e passou ao ser repetido com o Emulator, e 12 cenários multi-dispositivo/offline passaram no Emulator. A observação de ociosidade e as métricas de navegador complementam os gates locais; nenhuma escrita foi feita em produção.
+A validação local ficou verde em 3.250 testes unitários, 44 testes no Firebase Emulator e nos 207 cenários E2E. A execução foi dividida por ambiente: 194 cenários comuns passaram, 12 dependentes do Emulator foram repetidos com o Emulator, o cenário nativo skipped passou com Auth Emulator, e os 12 cenários multi-dispositivo/offline passaram. A janela real de 10 minutos foi repetida na build final 10.12. Nenhuma escrita foi feita em produção.
 
 ## Preflight e preservação
 
@@ -38,6 +38,10 @@ A validação local ficou verde em 3.247 testes unitários, 44 testes no Firebas
 11. **Baseline com fan-out incorreto.** Um novo assinante podia reenviar o baseline aos assinantes anteriores.
 12. **Status duplicado.** Eventos visuais idênticos eram republicados e atualizavam o DOM sem mudança.
 13. **Delta pending entre abas não atualizava a aba vizinha.** O IndexedDB compartilhado já continha o valor gravado pela outra aba, mas o worker descartava o delta como `pending` e não relia o cache depois do ACK.
+14. **Save iniciado durante a leitura do cache.** O refresh verificava `saveTimeout` antes da leitura, mas não depois; uma edição local podia ser substituída pelo snapshot lido.
+15. **Render adiado sem reemissão.** O componente recusava o render de fundo por foco, mas não avisava o worker; quando cache e memória já eram iguais, o refresh não reemitia o render.
+16. **Ponteiro da Reta Final já aplicado em outra aba.** Se o cache compartilhado já correspondia ao ponteiro, o worker retornava sem atualizar a memória da aba atual.
+17. **Scroll restaurado antes do dashboard assíncrono.** O dashboard de disciplina era carregado por import dinâmico e o scroll era restaurado antes de o conteúdo substituir a view.
 
 O incidente real de 216 requisições não foi reproduzido contra produção. As causas acima foram confirmadas por leitura de código e testes RED/GREEN; a contribuição exata de cada uma para a captura original não pode ser quantificada sem tráfego ou credenciais reais.
 
@@ -58,25 +62,29 @@ O incidente real de 216 requisições não foi reproduzido contra produção. As
 - Erros de listener usam backoff exponencial e o contador não é zerado por deltas baseline.
 - Baseline de um novo assinante é entregue somente a ele.
 - Deltas `pending` ou correntes são reconciliados com o IndexedDB compartilhado; uma comparação estável evita redraw quando cache e memória são iguais.
-- Versão, Service Worker, precache e diagnóstico foram elevados para 10.11.
+- Um save que começa durante a leitura do cache é persistido antes do retry; a memória local não é substituída pelo snapshot antigo.
+- `renderCurrentView` sinaliza `app:backgroundRenderDeferred`; o worker reemite o render quando o estado já está em memória e a interação terminou.
+- Ponteiro da Reta Final já presente no cache agenda um refresh estável para atualizar a memória de outra aba.
+- O scroll do dashboard é restaurado somente depois do import assíncrono e da substituição do conteúdo.
+- Versão, Service Worker, precache e diagnóstico foram elevados para 10.12.
 
 ## Testes e evidências
 
 | Verificação | Resultado | Evidência |
 | --- | --- | --- |
-| Suíte unitária `npm test` | PASS | 192 arquivos, 3.247 testes |
+| Suíte unitária `npm test` | PASS | 192 arquivos, 3.250 testes |
 | Firebase Emulator | PASS | 8 arquivos, 44 testes Auth/Firestore |
-| E2E de ociosidade real | PASS | 10 min, 0 mutações, 0 skeletons, 0 requisições, 0 long tasks |
+| E2E de ociosidade real | PASS | 10 min na 10.12, 0 mutações, 0 skeletons, 0 requisições, 0 long tasks |
 | E2E de volume no Chromium | PASS | 100, 500, 1.000 e 5.000 eventos |
-| E2E comuns sem Emulator | PASS | 194 executados: 193 passed, 1 skipped; 12 dependentes excluídos |
-| E2E dependentes do Emulator | PASS | 12/12; 11 em lote + 1 isolado por `RESOURCE_EXHAUSTED` do emulador |
+| E2E comuns sem Emulator | PASS | 194 passed; 12 dependentes falharam por Emulator ausente e foram repetidos; 1 nativo skipped |
+| E2E dependentes do Emulator | PASS | 12/12; 11 em lote + 1 isolado em processo limpo |
 | Native SDK repetido com Emulator | PASS | 1/1; o cenário skipped da passagem comum passou com Auth Emulator |
-| Cobertura E2E cumulativa | PASS | 206/206 cenários aprovados em execução dividida por ambiente |
+| Cobertura E2E cumulativa | PASS | 207/207 cenários aprovados em execução dividida por ambiente |
 | Importações de edital | PASS | 9/9 sem a variável do Emulator |
 | `npm run lint` | PASS com avisos | 0 erros; 3.112 avisos preexistentes no repositório |
-| `npm run bump:check` | PASS | `APP_VERSION 10.11` |
+| `npm run bump:check` | PASS | `APP_VERSION 10.12` |
 | `git diff --check` | PASS | sem erro de whitespace |
-| `npm run format:check` | FAIL | 175 arquivos do projeto não são Prettier-conformes; não foi feita reformatação global fora do escopo |
+| `npm run format:check` | FAIL | 176 arquivos do projeto não são Prettier-conformes; não foi feita reformatação global fora do escopo |
 | Produção / dispositivo físico | NOT_RUN | sem autorização de deploy, push ou operação sobre dados reais |
 
 RED/GREEN específicos:
@@ -86,6 +94,7 @@ RED/GREEN específicos:
 - O teste E2E de delta repetido envia 20 vezes a mesma revisão e mede **0 mutações** em `#main-content` e **0** chamadas a `applyRemoteOperation`.
 - O teste E2E de formulário aberto confirma que o rascunho permanece, o modal continua aberto, o cache remoto é atualizado e o render é rearmado após fechar o modal.
 - A divergência entre duas abas foi reproduzida: o cache compartilhado já tinha o valor da aba B, mas o worker descartava o delta como `pending`. O refresh passou a rodar após esse delta e a comparação estável evita redraw quando cache e memória são iguais.
+- A revisão final reproduziu em RED: save iniciado durante a leitura do cache, render adiado não reemitido, ponteiro da Reta Final já aplicado no cache e scroll restaurado antes do dashboard assíncrono. Os quatro testes passaram após as correções.
 
 ## Firebase Emulator
 
@@ -98,9 +107,7 @@ RED/GREEN específicos:
 
 ## Navegador, ociosidade e volume
 
-A janela real de 10 minutos usou dados sintéticos, 20 deltas já correntes antes da espera e monitoramento por `MutationObserver`, `PerformanceObserver` e escuta de requisições.
-
-A janela real precedeu apenas o bump final de versão; o caminho de ociosidade não mudou. A versão 10.11 foi validada pela rajada final de 20 deltas no Chromium e pela janela equivalente de 600.000 ms em timers simulados.
+A janela real de 10 minutos foi executada após todas as correções, na build final 10.12, com dados sintéticos, 20 deltas já correntes antes da espera e monitoramento por `MutationObserver`, `PerformanceObserver` e escuta de requisições.
 
 | Métrica | Resultado |
 | --- | ---: |
@@ -109,9 +116,9 @@ A janela real precedeu apenas o bump final de versão; o caminho de ociosidade n
 | Requisições durante a ociosidade | 0 |
 | Long tasks | 0 |
 | Chamadas a `applyRemoteOperation` | 0 |
-| Memória JS | 7,85 MB → 7,00 MB |
+| Memória JS | 8,32 MB → 7,18 MB |
 
-Na rajada curta com métricas CDP: `TaskDuration` 0,0343 s, `ScriptDuration` 0,0110 s, 1 layout e 9 recálculos de estilo; sem long tasks. O conteúdo principal permaneceu visualmente equivalente; as capturas antes/depois acompanham o ZIP.
+As métricas CDP da mesma janela registraram `TaskDuration` 0,0584 s, `ScriptDuration` 0,0108 s, 1 layout e 9 recálculos de estilo; sem long tasks. As capturas antes/depois têm o mesmo SHA-256 e acompanham o ZIP.
 
 | Eventos sintéticos | Render da Home | Navegação para Study Organizer |
 | ---: | ---: | ---: |
@@ -179,11 +186,11 @@ A matriz completa está em `2026-12-01-v1-sync-ui-stability-matrix.csv`. Em toda
 
 ## Revisão independente
 
-Dois revisores independentes, em modo somente leitura, examinaram o diff. Foram corrigidos: sobrescrita de formulário, metadata-only com trabalho material, ausência de CAS no plano, leitura prematura do cache, render descartado sem rearme, baseline reenviado, retry de listener sem backoff, no-op visual e retry de plano reiniciado por deltas alheios. Não restou achado P0/P1 após as correções e os testes específicos.
+Três revisores independentes, em modo somente leitura, examinaram o diff. Os dois primeiros orientaram as correções de sobrescrita de formulário, metadata-only com trabalho material, CAS do plano, leitura prematura do cache, baseline reenviado, retry de listener sem backoff, no-op visual e retry de plano reiniciado por deltas alheios. A revisão final, após o último ajuste entre abas, encontrou 1 P1 e 3 P2: save durante a leitura do cache, render adiado não reemitido, ponteiro da Reta Final já aplicado em outra aba e scroll restaurado antes do dashboard assíncrono. Os quatro foram reproduzidos em RED, corrigidos e cobertos por testes; não restou P0/P1 aberto após as correções.
 
 ## Produção observada
 
-Consulta somente leitura em 01/12/2026: HTTP 200, `index.html` e Service Worker públicos servindo **10.06**. A versão 10.11 não foi publicada. Nenhum deploy, push, merge ou escrita em Firebase real foi executado.
+Consulta somente leitura em 01/12/2026: HTTP 200, `index.html` e Service Worker públicos servindo **10.06**. A versão 10.12 não foi publicada. Nenhum deploy, push, merge ou escrita em Firebase real foi executado.
 
 ## Git, integração e publicação
 
@@ -192,7 +199,7 @@ Consulta somente leitura em 01/12/2026: HTTP 200, `index.html` e Service Worker 
 - `origin/v2` permanece em `7319faea`; não há PR aberto.
 - Não houve push, merge remoto, deploy ou alteração de Firebase real.
 - A V2 e as worktrees preexistentes não foram alteradas.
-- A versão local é 10.11; a produção pública serve 10.06 e não foi alterada.
+- A versão local é 10.12; a produção pública serve 10.06 e não foi alterada.
 
 ## Backup e rollback
 

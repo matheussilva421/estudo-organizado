@@ -361,7 +361,10 @@ export function renderCronometro(el) {
 export function renderCurrentView({ background = false } = {}) {
   // While the V1 first-access gate is active, no view may replace the gate.
   if (document.body?.classList?.contains('v1-sync-gated')) return;
-  if (background && hasOpenModalOrFocusedViewElement()) return false;
+  if (background && hasOpenModalOrFocusedViewElement()) {
+    document.dispatchEvent(new CustomEvent('app:backgroundRenderDeferred'));
+    return false;
+  }
 
   // Bug 7: clean up cronometro interval when switching views
   if (currentView !== 'cronometro' && getCronoInterval()) {
@@ -459,21 +462,24 @@ export function renderCurrentView({ background = false } = {}) {
   const renderHeavyView = () => {
     // The gate may have appeared while the skeleton was on screen.
     if (document.body?.classList?.contains('v1-sync-gated')) return;
+    let restoreAfterRender = true;
     if (view === 'home') renderHome(el);
     else if (view === 'dashboard') renderDashboard(el);
     else if (view === 'editais') {
       if (getActiveDashboardDiscCtx()) {
         const ctx = getActiveDashboardDiscCtx();
-        import('./views.js?v=8.37').then(({ openDiscDashboard }) =>
-          openDiscDashboard(ctx.editaId, ctx.discId)
-        );
+        restoreAfterRender = false;
+        import('./views.js?v=8.37').then(async ({ openDiscDashboard }) => {
+          await openDiscDashboard(ctx.editaId, ctx.discId);
+          restoreBackgroundState();
+        }).catch(() => restoreBackgroundState());
       } else {
         renderEditais(el);
       }
     } else if (view === 'vertical') renderVertical(el);
     else if (view === 'ciclo') renderCiclo(el);
     _lastRenderedView = view;
-    restoreBackgroundState();
+    if (restoreAfterRender) restoreBackgroundState();
   };
 
   if (heavyViews.includes(view)) {
