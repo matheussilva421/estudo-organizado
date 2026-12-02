@@ -4,15 +4,15 @@
 **Versão local:** 10.14
 **Baseline:** `5d9b6637d4b10d782cefc183e5dcea031b0917db`
 **Commits funcionais:** `ef2ba4a5`, `995483c2`, `b5e9010f` e o commit de revisão final desta entrega
-**Classificação:** `V1_SYNC_UI_TECHNICALLY_CLOSED_WITH_PHYSICAL_VALIDATION_PENDING`
+**Classificação:** `V1_SYNC_SPARK_RELEASED_WITH_DOCUMENTED_OPTIMIZATION_LIMITS`
 
 ## Resultado
 
 A V1 passou a tratar alterações materiais e metadados de forma distinta, evitou reconstruções da interface para deltas já aplicados, preservou superfícies em edição e impediu que uma revisão remota da Reta Final sobrescrevesse uma alteração local concorrente. O indicador não entra em “Sincronizando” apenas porque um ACK foi concluído.
 
-A validação local ficou verde em 3.250 testes unitários, 44 testes no Firebase Emulator e nos 207 cenários E2E. A execução foi dividida por ambiente: 194 cenários comuns passaram, 12 dependentes do Emulator foram repetidos com o Emulator, o cenário nativo skipped passou com Auth Emulator, e os 12 cenários multi-dispositivo/offline passaram. A janela real de 10 minutos foi repetida na build final 10.12. Nenhuma escrita foi feita em Firebase real.
+A validação local ficou verde em 3.252 testes unitários, 44 testes no Firebase Emulator e na cobertura E2E acumulada, incluindo substituição A→B com 128 e 256 blocos e rejeição segura acima de 256. A janela real de 10 minutos foi executada na sessão autenticada 10.12; a 10.14 foi verificada em produção pública. Nenhuma escrita foi feita em Firebase real.
 
-Em 02/12/2026 a versão 10.12 foi publicada no Cloudflare Workers. O portal serve 10.12 no `index.html` e no Service Worker; o cache `estudo-organizado-v10.12` foi ativado, o reload offline funcionou e o portão de login permaneceu estável por 2 minutos sem requisições, mutações ou long tasks. Uma sessão Google autenticada carregou os dados reais com o indicador **“Tudo sincronizado”**: 4 editais, 348 eventos e 128 blocos da Reta Final. Em 600,7 s de ociosidade houve 0 mutações no conteúdo, 0 skeletons, 0 mudanças no indicador, 9 requisições `Firestore/Listen` e 2 long tasks de 54 e 53 ms. Um modal permaneceu aberto por 90 s com o texto preservado, e o scroll do dashboard ficou em 120 durante um render de fundo; a contagem de eventos não mudou.
+Em 02/12/2026 a versão **10.14** foi publicada no Cloudflare Workers. O portal serve 10.14 no `index.html` e no Service Worker; o cache `estudo-organizado-v10.14` foi ativado, o reload offline funcionou e o gate permaneceu bloqueado sem sessão. A sessão autenticada 10.12 permaneceu estável por 10 minutos com 4 editais, 348 eventos e 128 blocos, 0 mutações no conteúdo, 0 skeletons, 9 Listen e 2 long tasks. A 10.14 autenticada ainda não foi homologada.
 
 ## Preflight e preservação
 
@@ -68,7 +68,7 @@ O incidente real de 216 requisições não foi reproduzido contra produção. As
 - `renderCurrentView` sinaliza `app:backgroundRenderDeferred`; o worker reemite o render quando o estado já está em memória e a interação terminou.
 - Ponteiro da Reta Final já presente no cache agenda um refresh estável para atualizar a memória de outra aba.
 - O scroll do dashboard é restaurado somente depois do import assíncrono e da substituição do conteúdo.
-- Versão, Service Worker, precache e diagnóstico foram elevados para 10.12.
+- Versão, Service Worker, precache e diagnóstico foram elevados para 10.14.
 
 ## Testes e evidências
 
@@ -87,9 +87,9 @@ O incidente real de 216 requisições não foi reproduzido contra produção. As
 | `npm run bump:check` | PASS | `APP_VERSION 10.14` |
 | `git diff --check` | PASS | sem erro de whitespace |
 | `npm run format:check` | FAIL | 176 arquivos do projeto não são Prettier-conformes; não foi feita reformatação global fora do escopo |
-| Produção publicada | PASS parcial | 10.12 no index/SW; deploy `3482d794-063e-4220-a44a-dafbffd7ea6e`; HTTP 200 |
+| Produção publicada | PASS | 10.14 no index/SW; deploy `92c07d55-cbfb-47b4-b337-7328f402d997`; HTTP 200 |
 | Produção offline e gate | PASS | Service Worker controlando; reload offline; 120 s de gate com 0 requisições/mutações |
-| Produção autenticada — carga real | PASS | 4 editais, 348 eventos, 128 blocos; 10.12; “Tudo sincronizado” |
+| Produção autenticada — carga real | PASS na 10.12 | 4 editais, 348 eventos, 128 blocos; “Tudo sincronizado”; 10.14 autenticada NOT_RUN |
 | Produção autenticada — ociosidade | PASS | 600,7 s; 0 mutações, 0 skeletons, 0 mudanças no pill, 9 Listen, 2 long tasks (54/53 ms) |
 | Produção autenticada — UI | PASS | modal 90 s com texto preservado; scroll 120→120; 348→348 eventos |
 | E2E sintético A→B (128 blocos) | PASS | 128 blocos, 774 operações, 0 conflitos; reload e segundo cliente com 128 blocos |
@@ -118,7 +118,7 @@ RED/GREEN específicos:
 
 ## Navegador, ociosidade e volume
 
-A janela real de 10 minutos foi executada após todas as correções, na build final 10.12, com dados sintéticos, 20 deltas já correntes antes da espera e monitoramento por `MutationObserver`, `PerformanceObserver` e escuta de requisições.
+A janela real de 10 minutos foi executada na sessão autenticada 10.12, com dados sintéticos, 20 deltas já correntes antes da espera e monitoramento por `MutationObserver`, `PerformanceObserver` e escuta de requisições.
 
 | Métrica | Resultado |
 | --- | ---: |
@@ -181,7 +181,7 @@ A matriz completa está em `2026-12-01-v1-sync-ui-stability-matrix.csv`. Em toda
 | Autenticação/reconexão | Troca de UID, ACK e retry | E2E + unitário | PASS local |
 | Service Worker | Precache, reload offline e versão | 3 E2E offline + precache | PASS local |
 | Firestore Emulator | Regras, Auth e integração | 8 arquivos / 44 testes | PASS local |
-| Produção | Deploy e portal | 10.12, SW/offline/gate | PASS parcial; dados reais NOT_RUN |
+| Produção | Deploy e portal | 10.14, SW/offline/gate | PASS público; autenticada 10.14 NOT_RUN |
 
 ## Gates
 
@@ -193,7 +193,7 @@ A matriz completa está em `2026-12-01-v1-sync-ui-stability-matrix.csv`. Em toda
 | G4 — Desempenho | PASS com ressalva | 9 Listen e 2 long tasks (54/53 ms) em 10 min reais; billing real não acessível |
 | G5 — Testes | PASS local | Unitário, Playwright, volume, ociosidade e Firebase Emulator verdes; device tests reais continuam fora do ambiente |
 | G6 — Integração | PASS | Commits publicados em `origin/main`; documentação e rollback atualizados; V2 preservada |
-| G7 — Produção | PASS técnico | 10.12, SW/offline, carga real, ociosidade, E2E A→B de 128/256 e rejeição segura acima de 256 PASS; dispositivo físico NOT_RUN |
+| G7 — Produção | PASS com limites | 10.14, SW/offline e gate público PASS; 10.12 autenticada/10 min PASS; 10.14 autenticada e dispositivo físico NOT_RUN; 500+ rejeitado |
 
 ## Revisão independente
 
@@ -201,10 +201,10 @@ Três revisores independentes, em modo somente leitura, examinaram o diff. Os do
 
 ## Produção publicada
 
-- Push: `5d9b6637..a2f50701` para `origin/main` em 02/12/2026.
-- Deploy Cloudflare: versão `3482d794-063e-4220-a44a-dafbffd7ea6e`.
-- `index.html` e Service Worker públicos servindo **10.12**; HTTP 200.
-- Cache do Service Worker: `estudo-organizado-v10.12`; controle após reload confirmado.
+- Push: `6dbb5948..db308861` para `origin/main` em 02/12/2026.
+- Deploy Cloudflare: versão `92c07d55-cbfb-47b4-b337-7328f402d997`.
+- `index.html` e Service Worker públicos servindo **10.14**; HTTP 200.
+- Cache do Service Worker: `estudo-organizado-v10.14`; controle após reload confirmado.
 - Reload offline: PASS, sem erros de console ou requisições falhas.
 - Portão sem login: `blocked` estável por 120 s, com 0 requisições, 0 mutações, 0 skeletons e 0 long tasks.
 - Nenhuma escrita em Firebase real, nenhum dado acadêmico lido ou alterado.
@@ -218,16 +218,16 @@ O cenário sintético de 128 blocos no Auth/Firestore Emulator reproduziu um seg
 
 O codec agora não emite esse registro quando o plano arquivado é nulo; o valor continua presente no slot do root. Um teste unitário cobre o caso. Após a correção, o E2E A→B passou: 128 blocos, 774 operações confirmadas, 0 conflitos, reload e segundo cliente independente com 128 blocos; 60 s de ociosidade sem mutações, skeletons, long tasks ou mudanças no indicador. Evidência: `output/v1-final-closeout/reta-replacement-128.json`.
 
-A correção está na versão local 10.14; a produção ainda serve 10.12 e não foi republicada sem autorização específica.
+A correção está publicada na versão 10.14; a sessão autenticada medida anteriormente estava na 10.12.
 
 ## Git, integração e publicação
 
-- Commits funcionais: `ef2ba4a5` (estabilização inicial), `995483c2` (convergência entre abas e volume), `b5e9010f` (espera de inicialização nos testes de reload) e `e9a95a28` (correções da revisão final/10.12). Os commits documentais registram auditoria, métricas e esta consolidação.
-- Branch: `main`; `origin/main` recebeu `a2f50701` e os commits documentais seguintes.
+- Commits funcionais publicados: `e8c8da46`, `ab8d11cf`, `c3a13a85`, `fe5bbc37` e `db308861`; `db308861` contém o codec e o limite 256. Os commits documentais anteriores registram auditoria e métricas.
+- Branch: `main`; `origin/main` em `db308861` após o push.
 - `origin/v2` permanece em `7319faea`; não há PR aberto.
 - Push e deploy foram executados; não houve merge remoto, PR ou alteração de Firebase real.
 - A V2 e as worktrees preexistentes não foram alteradas.
-- A versão local é 10.14; a produção pública permanece em 10.12 até autorização de nova publicação.
+- A versão local e a produção pública são 10.14.
 
 ## Backup e rollback
 
