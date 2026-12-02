@@ -13,14 +13,14 @@ const GENERATION = 'gen_replacement';
 const AUTH_HOST = process.env.AUTH_EMULATOR_HOST ||
   process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9097';
 const FIRESTORE_HOST = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8085';
-const REPLACEMENT_BLOCKS = 128;
+const REPLACEMENT_BLOCKS = Number(process.env.RF_BLOCKS || 128);
 let harness;
 let environment;
 let sequence = 0;
 
 test.skip(!process.env.AUTH_EMULATOR_HOST && !process.env.FIREBASE_AUTH_EMULATOR_HOST,
   'exige Auth Emulator real');
-test.describe.configure({ timeout: 15 * 60_000 });
+test.describe.configure({ timeout: 45 * 60_000 });
 
 function nextEmail() {
   sequence += 1;
@@ -288,13 +288,13 @@ async function localPlan(page) {
 }
 
 async function remoteBlockIds(uid) {
-  const rows = await harness.readCollections(uid, GENERATION);
-  return [...rows.values()]
-    .filter(row => row.record.entityType === 'retaFinalBloco' && row.record.deleted !== true)
+  const rows = await harness.readCollection(uid, GENERATION, 'retaFinalBlocos');
+  return rows
+    .filter(row => row.record.deleted !== true)
     .map(row => row.record.entityId);
 }
 
-async function waitForRemoteBlocks(uid, predicate, timeoutMs = 5 * 60_000) {
+async function waitForRemoteBlocks(uid, predicate, timeoutMs = 15 * 60_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const ids = await remoteBlockIds(uid);
@@ -304,7 +304,7 @@ async function waitForRemoteBlocks(uid, predicate, timeoutMs = 5 * 60_000) {
   throw new Error('Blocos remotos da Reta Final não convergiram.');
 }
 
-async function waitPendingZero(page, uid, timeoutMs = 5 * 60_000) {
+async function waitPendingZero(page, uid, timeoutMs = 15 * 60_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (await pendingCount(page, uid, GENERATION) === 0) return;
@@ -362,7 +362,9 @@ test('substitui A por B pela interface real e converge sem ressurreição', asyn
   const aIds = new Set(localA.blocks);
   expect([...new Set(remoteAIds)].sort()).toEqual([...aIds].sort());
   mkdirSync('output/v1-final-closeout', { recursive: true });
-  await first.page.screenshot({ path: 'output/v1-final-closeout/reta-replacement-A.png' });
+  await first.page.screenshot({
+    path: `output/v1-final-closeout/reta-replacement-A-${REPLACEMENT_BLOCKS}.png`,
+  });
 
   await first.page.evaluate(() => document.querySelector('[data-view="ciclo"]')?.click());
   await first.page.waitForTimeout(500);
@@ -392,7 +394,9 @@ test('substitui A por B pela interface real e converge sem ressurreição', asyn
   );
   expect([...aIds].filter(id => bIds.has(id))).toEqual([]);
   expect([...new Set(remoteBIds)].sort()).toEqual([...bIds].sort());
-  await first.page.screenshot({ path: 'output/v1-final-closeout/reta-replacement-B.png' });
+  await first.page.screenshot({
+    path: `output/v1-final-closeout/reta-replacement-B-${REPLACEMENT_BLOCKS}.png`,
+  });
 
   const localStatus = await first.page.evaluate(async ({ accountUid, generationId }) => {
     const local = await import('/js/sync/v1-next/local.js');
@@ -412,7 +416,7 @@ test('substitui A por B pela interface real e converge sem ressurreição', asyn
   expect([...new Set(reloaded.blocks)].sort()).toEqual([...bIds].sort());
 
   const second = await openNativePage(browser, {
-    email, password, uid, expectedBlocks: REPLACEMENT_BLOCKS, readyTimeout: 60_000,
+    email, password, uid, expectedBlocks: REPLACEMENT_BLOCKS, readyTimeout: 180_000,
   });
   await waitPendingZero(second.page, uid);
   await expect.poll(async () => (await localPlan(second.page)).blocks.length)
@@ -495,7 +499,7 @@ test('substitui A por B pela interface real e converge sem ressurreição', asyn
     errors,
   };
   writeFileSync(
-    'output/v1-final-closeout/reta-replacement-128.json',
+    `output/v1-final-closeout/reta-replacement-${REPLACEMENT_BLOCKS}.json`,
     `${JSON.stringify(evidence, null, 2)}\n`,
     'utf8',
   );

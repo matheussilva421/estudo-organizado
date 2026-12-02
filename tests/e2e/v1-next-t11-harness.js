@@ -359,6 +359,21 @@ export class V1T11Harness {
     return result;
   }
 
+  async readCollection(uid, generationId, collectionName) {
+    const snapshot = await getDocsFromServer(collection(
+      this.userDatabase(uid),
+      'users',
+      uid,
+      'v1SyncNamespaces',
+      generationId,
+      collectionName,
+    ));
+    return snapshot.docs.map(row => ({
+      id: row.id,
+      record: normalizeForBrowser(row.data()),
+    }));
+  }
+
   async createPoll(uid, generationId) {
     if (this.pausedUsers.has(uid)) {
       throw Object.assign(new Error('Rede pausada pelo harness.'), {

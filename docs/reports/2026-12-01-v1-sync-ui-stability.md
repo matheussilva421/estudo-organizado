@@ -4,7 +4,7 @@
 **Versão local:** 10.13
 **Baseline:** `5d9b6637d4b10d782cefc183e5dcea031b0917db`
 **Commits funcionais:** `ef2ba4a5`, `995483c2`, `b5e9010f` e o commit de revisão final desta entrega
-**Classificação:** `V1_SYNC_UI_TECHNICALLY_CLOSED_WITH_PHYSICAL_VALIDATION_PENDING`
+**Classificação:** `V1_SYNC_UI_RESIDUAL_DEFECTS_WITH_EVIDENCE`
 
 ## Resultado
 
@@ -93,6 +93,7 @@ O incidente real de 216 requisições não foi reproduzido contra produção. As
 | Produção autenticada — ociosidade | PASS | 600,7 s; 0 mutações, 0 skeletons, 0 mudanças no pill, 9 Listen, 2 long tasks (54/53 ms) |
 | Produção autenticada — UI | PASS | modal 90 s com texto preservado; scroll 120→120; 348→348 eventos |
 | E2E sintético A→B (128 blocos) | PASS | 128 blocos, 774 operações, 0 conflitos; reload e segundo cliente com 128 blocos |
+| E2E sintético A→B (500 blocos) | FAIL por limite | A convergiu; outbox de B não zerou em 15 min; sem perda observada |
 | Cenário destrutivo real | NOT_RUN | exclusão/importação da Reta Final não repetida para preservar os dados |
 | Dispositivo físico | NOT_RUN | sem dispositivo/sessão real no ambiente |
 
@@ -191,7 +192,7 @@ A matriz completa está em `2026-12-01-v1-sync-ui-stability-matrix.csv`. Em toda
 | G4 — Desempenho | PASS com ressalva | 9 Listen e 2 long tasks (54/53 ms) em 10 min reais; billing real não acessível |
 | G5 — Testes | PASS local | Unitário, Playwright, volume, ociosidade e Firebase Emulator verdes; device tests reais continuam fora do ambiente |
 | G6 — Integração | PASS | Commits publicados em `origin/main`; documentação e rollback atualizados; V2 preservada |
-| G7 — Produção | PASS técnico | 10.12, SW/offline, carga real, ociosidade e E2E A→B de 128 blocos PASS; dispositivo físico NOT_RUN |
+| G7 — Produção | PASS parcial | 10.12, SW/offline, carga real, ociosidade e E2E A→B de 128 PASS; 500 excedeu a janela; 1.000/5.000 e dispositivo físico NOT_RUN |
 
 ## Revisão independente
 
@@ -256,5 +257,6 @@ Para inspecionar sem aplicar: `git diff 5d9b6637..HEAD`. O bundle permite recupe
 
 1. Medir reads/writes, CPU, memória e long tasks em dispositivo físico real.
 2. A importação legada da Reta Final ainda não publica o ponteiro de revisão; a convergência A→B foi validada por registros normais, com `revision: 0` e `pointerPresent: false` no evidência.
-3. Repetir o cenário destrutivo “excluir Reta Final antiga/importar nova” com backup e dados reais; não foi executado para preservar os 128 blocos atuais.
-4. A confirmação independente posterior às quatro correções finais não foi concluída; a evidência dessa rodada é automatizada (RED/GREEN, E2E e ociosidade).
+3. O volume de 500 blocos não zerou a outbox de B em 15 minutos (A convergiu, sem perda observada); 1.000 e 5.000 blocos não foram executados. É necessário investigar o limite de convergência antes de declarar suporte.
+4. Repetir o cenário destrutivo “excluir Reta Final antiga/importar nova” com backup e dados reais; não foi executado para preservar os 128 blocos atuais.
+5. A confirmação independente posterior às quatro correções finais não foi concluída; a evidência dessa rodada é automatizada (RED/GREEN, E2E e ociosidade).
