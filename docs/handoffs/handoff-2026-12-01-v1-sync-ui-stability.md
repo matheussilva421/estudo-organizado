@@ -17,7 +17,7 @@
 - Push `5d9b6637..a2f50701` e deploy Cloudflare `3482d794-063e-4220-a44a-dafbffd7ea6e` executados em 02/12/2026.
 - Produção serve 10.12 no index e no Service Worker; cache `estudo-organizado-v10.12`, reload offline e gate estável por 120 s.
 - Sem PR ou escrita em Firebase real.
-- Sync autenticado real, cenário de exclusão/importação e dispositivo físico permanecem NOT_RUN por falta de sessão Google.
+- A sessão Google autenticada no Chrome do usuário carregou os dados reais com “Tudo sincronizado”. A observação contínua e o cenário de exclusão/importação ficaram NOT_RUN porque a revisão automática bloqueou o acesso ao conteúdo privado.
 - A revisão independente posterior às quatro correções finais não foi concluída; a evidência final é automatizada.
 - A produção serve 10.12; homologação autenticada e dispositivo físico continuam pendentes.
 

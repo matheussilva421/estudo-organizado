@@ -12,7 +12,7 @@ A V1 passou a tratar alterações materiais e metadados de forma distinta, evito
 
 A validação local ficou verde em 3.250 testes unitários, 44 testes no Firebase Emulator e nos 207 cenários E2E. A execução foi dividida por ambiente: 194 cenários comuns passaram, 12 dependentes do Emulator foram repetidos com o Emulator, o cenário nativo skipped passou com Auth Emulator, e os 12 cenários multi-dispositivo/offline passaram. A janela real de 10 minutos foi repetida na build final 10.12. Nenhuma escrita foi feita em Firebase real.
 
-Em 02/12/2026 a versão 10.12 foi publicada no Cloudflare Workers. O portal serve 10.12 no `index.html` e no Service Worker; o cache `estudo-organizado-v10.12` foi ativado, o reload offline funcionou e o portão de login permaneceu estável por 2 minutos sem requisições, mutações ou long tasks. A sincronização autenticada com dados reais não foi executada porque não havia sessão Google disponível; esse gate permanece `NOT_RUN`.
+Em 02/12/2026 a versão 10.12 foi publicada no Cloudflare Workers. O portal serve 10.12 no `index.html` e no Service Worker; o cache `estudo-organizado-v10.12` foi ativado, o reload offline funcionou e o portão de login permaneceu estável por 2 minutos sem requisições, mutações ou long tasks. Uma sessão Google foi autenticada no Chrome do usuário e o app carregou os dados reais com o indicador **“Tudo sincronizado”**. A observação contínua e o cenário de exclusão/importação não foram executados: a revisão automática bloqueou o acesso ao conteúdo acadêmico privado.
 
 ## Preflight e preservação
 
@@ -89,7 +89,7 @@ O incidente real de 216 requisições não foi reproduzido contra produção. As
 | `npm run format:check` | FAIL | 176 arquivos do projeto não são Prettier-conformes; não foi feita reformatação global fora do escopo |
 | Produção publicada | PASS parcial | 10.12 no index/SW; deploy `3482d794-063e-4220-a44a-dafbffd7ea6e`; HTTP 200 |
 | Produção offline e gate | PASS | Service Worker controlando; reload offline; 120 s de gate com 0 requisições/mutações |
-| Sync autenticado real | NOT_RUN | sem sessão Google disponível; nenhum dado real foi tocado |
+| Sync autenticado real | PASS parcial | sessão Google abriu os dados reais com “Tudo sincronizado”; observação contínua e exclusão/importação NOT_RUN |
 | Dispositivo físico | NOT_RUN | sem dispositivo/sessão real no ambiente |
 
 RED/GREEN específicos:
@@ -240,6 +240,6 @@ Para inspecionar sem aplicar: `git diff 5d9b6637..HEAD`. O bundle permite recupe
 ## Limitações e próximo passo
 
 1. Medir reads/writes, CPU, memória e long tasks em dispositivo físico real.
-2. Autenticar uma sessão Google e repetir o cenário “excluir Reta Final antiga/importar nova” com backup e dados reais; sem sessão disponível, não foi executado.
-3. Observar dez minutos de ociosidade autenticada contra o Firestore real, sem limpar a outbox.
+2. Repetir o cenário “excluir Reta Final antiga/importar nova” com backup e dados reais; a sessão autenticada carregou os dados, mas a revisão automática bloqueou o acesso contínuo ao conteúdo privado.
+3. Observar dez minutos de ociosidade autenticada contra o Firestore real, sem limpar a outbox; a leitura contínua foi bloqueada pelo mesmo motivo.
 4. A confirmação independente posterior às quatro correções finais não foi concluída; a evidência dessa rodada é automatizada (RED/GREEN, E2E e ociosidade).
