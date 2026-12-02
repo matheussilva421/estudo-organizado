@@ -1,6 +1,6 @@
 # Estudo Organizado V1 — Confiabilidade da Sincronização e Estabilidade da UI
 
-**Data:** 01/12/2026
+**Data:** 01/12/2026 (atualizado em 02/12/2026)
 **Versão local:** 10.12
 **Baseline:** `5d9b6637d4b10d782cefc183e5dcea031b0917db`
 **Commits funcionais:** `ef2ba4a5`, `995483c2`, `b5e9010f` e o commit de revisão final desta entrega
@@ -190,7 +190,7 @@ Três revisores independentes, em modo somente leitura, examinaram o diff. Os do
 
 ## Produção observada
 
-Consulta somente leitura em 01/12/2026: HTTP 200, `index.html` e Service Worker públicos servindo **10.06**. A versão 10.12 não foi publicada. Nenhum deploy, push, merge ou escrita em Firebase real foi executado.
+Consulta somente leitura em 01/12/2026, reconfirmada em 02/12/2026: HTTP 200, `index.html` e Service Worker públicos servindo **10.06**. A versão 10.12 não foi publicada. Nenhum deploy, push, merge ou escrita em Firebase real foi executado.
 
 ## Git, integração e publicação
 
