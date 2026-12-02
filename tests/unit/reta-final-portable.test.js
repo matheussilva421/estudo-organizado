@@ -61,6 +61,26 @@ const catalog = [
   },
 ];
 
+function legacyPayloadWithBlocks(count) {
+  const days = [];
+  for (let offset = 0; offset < count; offset += 8) {
+    days.push({
+      data: "2026-10-21",
+      blocos: Array.from({ length: Math.min(8, count - offset) }, (_, index) => ({
+        disciplina: "Direito Penal",
+        topicos: [`Crimes ${offset + index}`],
+      })),
+    });
+  }
+  return {
+    versao: 1,
+    nome: "Reta Final",
+    dataFinal: "2026-11-30",
+    minutosPadrao: 60,
+    dias: days,
+  };
+}
+
 describe("validateRetaFinalPortable", () => {
   it("recognizes a valid legacy v1 schedule", () => {
     const result = validateRetaFinalPortable({
@@ -77,6 +97,13 @@ describe("validateRetaFinalPortable", () => {
     });
 
     expect(result).toEqual({ valid: true, version: 1, errors: [] });
+  });
+
+  it("accepts 256 blocks and rejects 257 before import", () => {
+    expect(validateRetaFinalPortable(legacyPayloadWithBlocks(256)).valid).toBe(true);
+    const rejected = validateRetaFinalPortable(legacyPayloadWithBlocks(257));
+    expect(rejected.valid).toBe(false);
+    expect(rejected.errors.join(" ")).toMatch(/limite de 256 blocos/);
   });
 
   it("rejects duplicate block ids and malformed catalog references in v2", () => {

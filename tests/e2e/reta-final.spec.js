@@ -80,6 +80,23 @@ function retaFinalPayload() {
   };
 }
 
+function oversizedRetaFinalPayload(count = 257) {
+  return {
+    versao: 1,
+    nome: 'Reta Final acima do limite',
+    dataFinal: localDateStr(30),
+    minutosPadrao: 60,
+    dias: [{
+      data: localDateStr(0),
+      blocos: Array.from({ length: count }, (_, index) => ({
+        disciplina: 'Direito Constitucional',
+        topicos: [`Tópico ${index}`],
+        minutos: 60,
+      })),
+    }],
+  };
+}
+
 function retaFinalPlan({ blocos, dataFinal = localDateStr(30) }) {
   return {
     ativo: true,
@@ -104,6 +121,28 @@ function retaFinalPlan({ blocos, dataFinal = localDateStr(30) }) {
 }
 
 test.describe('Reta Final', () => {
+  test('rejeita Reta Final acima de 256 blocos sem mutar o estado', async ({ page }) => {
+    await seedLegacyState(page, createE2EState());
+    await page.goto('/');
+    await page.click('[data-view="ciclo"]');
+    await page.locator('[data-action="open-reta-final-import"]').dispatchEvent('click');
+    const fileInput = page.locator('input[type="file"][accept=".json"]').last();
+    await fileInput.setInputFiles({
+      name: 'reta-final-oversized.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(oversizedRetaFinalPayload()), 'utf8'),
+    });
+
+    await expect(page.locator('#toast-container')).toContainText('limite de 256 blocos');
+    const snapshot = await page.evaluate(() => ({
+      ativo: window.EstudoApp.state.planejamento.ativo,
+      tipo: window.EstudoApp.state.planejamento.tipo,
+      blocos: window.EstudoApp.state.planejamento.retaFinal?.blocos?.length ?? 0,
+      rfEventos: window.EstudoApp.state.eventos.filter(evento => evento.rfBlocoId).length,
+    }));
+    expect(snapshot).toEqual({ ativo: false, tipo: null, blocos: 0, rfEventos: 0 });
+  });
+
   test('importa JSON com preview e ativa o plano', async ({ page }) => {
     await seedLegacyState(page, createE2EState());
     await page.goto('/');

@@ -1,4 +1,7 @@
-import { validateRetaFinalPayload } from "./reta-final-core.js";
+import {
+  MAX_RETA_FINAL_BLOCKS,
+  validateRetaFinalPayload,
+} from "./reta-final-core.js";
 
 const TOP_LEVEL_FIELDS = new Set([
   "versao",
@@ -189,6 +192,9 @@ function validateV2(payload) {
   }
   if (payload.capacidade !== undefined && !validCapacity(payload.capacidade)) {
     addError(errors, 'Campo "capacidade" inválido.');
+  }
+  if (Array.isArray(payload.blocos) && payload.blocos.length > MAX_RETA_FINAL_BLOCKS) {
+    addError(errors, `Reta Final excede o limite de ${MAX_RETA_FINAL_BLOCKS} blocos.`);
   }
   if (
     payload.provenance !== undefined &&

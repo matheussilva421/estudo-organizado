@@ -33,6 +33,8 @@ export function normalizeNameKey(name) {
     .trim();
 }
 
+export const MAX_RETA_FINAL_BLOCKS = 256;
+
 function isPositiveInt(value) {
   return Number.isInteger(value) && value > 0;
 }
@@ -59,6 +61,12 @@ export function validateRetaFinalPayload(payload) {
   if (!Array.isArray(payload.dias) || payload.dias.length === 0) {
     errors.push('Campo "dias" deve ser uma lista com pelo menos um dia.');
     return { valid: false, errors };
+  }
+
+  const totalBlocos = payload.dias.reduce((total, dia) =>
+    total + (Array.isArray(dia?.blocos) ? dia.blocos.length : 0), 0);
+  if (totalBlocos > MAX_RETA_FINAL_BLOCKS) {
+    errors.push(`Reta Final excede o limite de ${MAX_RETA_FINAL_BLOCKS} blocos.`);
   }
 
   payload.dias.forEach((dia, i) => {

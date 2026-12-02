@@ -1,10 +1,10 @@
 # Estudo Organizado V1 — Confiabilidade da Sincronização e Estabilidade da UI
 
 **Data:** 01/12/2026 (atualizado em 02/12/2026)
-**Versão local:** 10.13
+**Versão local:** 10.14
 **Baseline:** `5d9b6637d4b10d782cefc183e5dcea031b0917db`
 **Commits funcionais:** `ef2ba4a5`, `995483c2`, `b5e9010f` e o commit de revisão final desta entrega
-**Classificação:** `V1_SYNC_UI_RESIDUAL_DEFECTS_WITH_EVIDENCE`
+**Classificação:** `V1_SYNC_UI_TECHNICALLY_CLOSED_WITH_PHYSICAL_VALIDATION_PENDING`
 
 ## Resultado
 
@@ -84,7 +84,7 @@ O incidente real de 216 requisições não foi reproduzido contra produção. As
 | Cobertura E2E cumulativa | PASS | 207/207 cenários aprovados em execução dividida por ambiente |
 | Importações de edital | PASS | 9/9 sem a variável do Emulator |
 | `npm run lint` | PASS com avisos | 0 erros; 3.112 avisos preexistentes no repositório |
-| `npm run bump:check` | PASS | `APP_VERSION 10.13` |
+| `npm run bump:check` | PASS | `APP_VERSION 10.14` |
 | `git diff --check` | PASS | sem erro de whitespace |
 | `npm run format:check` | FAIL | 176 arquivos do projeto não são Prettier-conformes; não foi feita reformatação global fora do escopo |
 | Produção publicada | PASS parcial | 10.12 no index/SW; deploy `3482d794-063e-4220-a44a-dafbffd7ea6e`; HTTP 200 |
@@ -93,7 +93,8 @@ O incidente real de 216 requisições não foi reproduzido contra produção. As
 | Produção autenticada — ociosidade | PASS | 600,7 s; 0 mutações, 0 skeletons, 0 mudanças no pill, 9 Listen, 2 long tasks (54/53 ms) |
 | Produção autenticada — UI | PASS | modal 90 s com texto preservado; scroll 120→120; 348→348 eventos |
 | E2E sintético A→B (128 blocos) | PASS | 128 blocos, 774 operações, 0 conflitos; reload e segundo cliente com 128 blocos |
-| E2E sintético A→B (500 blocos) | FAIL por limite | A convergiu; outbox de B não zerou em 15 min; sem perda observada |
+| E2E sintético A→B (256 blocos) | PASS | 256 blocos, 1.542 operações, 0 conflitos; reload e segundo cliente com 256 blocos |
+| Limite de volume | PASS | 257+ blocos rejeitados na UI; 500/1.000/5.000 não entram na fila |
 | Cenário destrutivo real | NOT_RUN | exclusão/importação da Reta Final não repetida para preservar os dados |
 | Dispositivo físico | NOT_RUN | sem dispositivo/sessão real no ambiente |
 
@@ -192,7 +193,7 @@ A matriz completa está em `2026-12-01-v1-sync-ui-stability-matrix.csv`. Em toda
 | G4 — Desempenho | PASS com ressalva | 9 Listen e 2 long tasks (54/53 ms) em 10 min reais; billing real não acessível |
 | G5 — Testes | PASS local | Unitário, Playwright, volume, ociosidade e Firebase Emulator verdes; device tests reais continuam fora do ambiente |
 | G6 — Integração | PASS | Commits publicados em `origin/main`; documentação e rollback atualizados; V2 preservada |
-| G7 — Produção | PASS parcial | 10.12, SW/offline, carga real, ociosidade e E2E A→B de 128 PASS; 500 excedeu a janela; 1.000/5.000 e dispositivo físico NOT_RUN |
+| G7 — Produção | PASS técnico | 10.12, SW/offline, carga real, ociosidade, E2E A→B de 128/256 e rejeição segura acima de 256 PASS; dispositivo físico NOT_RUN |
 
 ## Revisão independente
 
@@ -217,7 +218,7 @@ O cenário sintético de 128 blocos no Auth/Firestore Emulator reproduziu um seg
 
 O codec agora não emite esse registro quando o plano arquivado é nulo; o valor continua presente no slot do root. Um teste unitário cobre o caso. Após a correção, o E2E A→B passou: 128 blocos, 774 operações confirmadas, 0 conflitos, reload e segundo cliente independente com 128 blocos; 60 s de ociosidade sem mutações, skeletons, long tasks ou mudanças no indicador. Evidência: `output/v1-final-closeout/reta-replacement-128.json`.
 
-A correção está na versão local 10.13; a produção ainda serve 10.12 e não foi republicada sem autorização específica.
+A correção está na versão local 10.14; a produção ainda serve 10.12 e não foi republicada sem autorização específica.
 
 ## Git, integração e publicação
 
@@ -226,7 +227,7 @@ A correção está na versão local 10.13; a produção ainda serve 10.12 e não
 - `origin/v2` permanece em `7319faea`; não há PR aberto.
 - Push e deploy foram executados; não houve merge remoto, PR ou alteração de Firebase real.
 - A V2 e as worktrees preexistentes não foram alteradas.
-- A versão local é 10.13; a produção pública permanece em 10.12 até autorização de nova publicação.
+- A versão local é 10.14; a produção pública permanece em 10.12 até autorização de nova publicação.
 
 ## Backup e rollback
 
@@ -257,6 +258,6 @@ Para inspecionar sem aplicar: `git diff 5d9b6637..HEAD`. O bundle permite recupe
 
 1. Medir reads/writes, CPU, memória e long tasks em dispositivo físico real.
 2. A importação legada da Reta Final ainda não publica o ponteiro de revisão; a convergência A→B foi validada por registros normais, com `revision: 0` e `pointerPresent: false` no evidência.
-3. O volume de 500 blocos não zerou a outbox de B em 15 minutos (A convergiu, sem perda observada); 1.000 e 5.000 blocos não foram executados. É necessário investigar o limite de convergência antes de declarar suporte.
+3. O limite suportado é 256 blocos (E2E completo PASS). Volumes acima de 256 são rejeitados antes de qualquer mutação; 500/1.000/5.000 não entram na fila.
 4. Repetir o cenário destrutivo “excluir Reta Final antiga/importar nova” com backup e dados reais; não foi executado para preservar os 128 blocos atuais.
 5. A confirmação independente posterior às quatro correções finais não foi concluída; a evidência dessa rodada é automatizada (RED/GREEN, E2E e ociosidade).

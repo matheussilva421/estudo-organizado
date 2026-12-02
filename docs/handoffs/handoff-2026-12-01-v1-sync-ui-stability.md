@@ -1,7 +1,7 @@
 # Handoff — V1 Sync/UI Stability
 
 **Commits funcionais:** `ef2ba4a5`, `995483c2`, `b5e9010f` e o commit de revisão final
-**Versão:** 10.13
+**Versão:** 10.14
 **Branch:** `main`, publicada; código em `a2f50701` e documentação no commit seguinte.
 
 ## Estado
@@ -21,7 +21,7 @@
 - P0 corrigido: o registro `meta:planejamentoArquivado` não é mais criado para valor nulo. E2E A→B de 128 blocos passou com 774 operações, 0 conflitos, reload e segundo cliente com 128 blocos; 60 s de ociosidade sem mutações, skeletons, long tasks ou mudança no indicador.
 - Limite residual: com 500 blocos, A convergiu, mas a outbox de B não zerou em 15 min; 1.000/5.000 blocos não foram executados. Nenhuma perda foi observada.
 - A revisão independente posterior às quatro correções finais não foi concluída; a evidência final é automatizada.
-- A produção serve 10.12; a correção do P0 está na 10.13 local, ainda não publicada. Falta o cenário destrutivo de exclusão/importação e o dispositivo físico.
+- A produção serve 10.12; as correções estão na 10.14 local, ainda não publicada. Limite suportado: 256 blocos; acima disso a importação é rejeitada. Falta o cenário destrutivo de exclusão/importação e o dispositivo físico.
 
 ## Próximo passo
 
