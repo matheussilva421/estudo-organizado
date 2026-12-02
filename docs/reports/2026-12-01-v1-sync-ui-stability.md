@@ -4,13 +4,15 @@
 **Versão local:** 10.12
 **Baseline:** `5d9b6637d4b10d782cefc183e5dcea031b0917db`
 **Commits funcionais:** `ef2ba4a5`, `995483c2`, `b5e9010f` e o commit de revisão final desta entrega
-**Classificação:** `V1_SYNC_UI_STABILITY_LOCAL_VERIFIED`
+**Classificação:** `V1_SYNC_UI_STABILITY_PARTIALLY_RESOLVED`
 
 ## Resultado
 
 A V1 passou a tratar alterações materiais e metadados de forma distinta, evitou reconstruções da interface para deltas já aplicados, preservou superfícies em edição e impediu que uma revisão remota da Reta Final sobrescrevesse uma alteração local concorrente. O indicador não entra em “Sincronizando” apenas porque um ACK foi concluído.
 
-A validação local ficou verde em 3.250 testes unitários, 44 testes no Firebase Emulator e nos 207 cenários E2E. A execução foi dividida por ambiente: 194 cenários comuns passaram, 12 dependentes do Emulator foram repetidos com o Emulator, o cenário nativo skipped passou com Auth Emulator, e os 12 cenários multi-dispositivo/offline passaram. A janela real de 10 minutos foi repetida na build final 10.12. Nenhuma escrita foi feita em produção.
+A validação local ficou verde em 3.250 testes unitários, 44 testes no Firebase Emulator e nos 207 cenários E2E. A execução foi dividida por ambiente: 194 cenários comuns passaram, 12 dependentes do Emulator foram repetidos com o Emulator, o cenário nativo skipped passou com Auth Emulator, e os 12 cenários multi-dispositivo/offline passaram. A janela real de 10 minutos foi repetida na build final 10.12. Nenhuma escrita foi feita em Firebase real.
+
+Em 02/12/2026 a versão 10.12 foi publicada no Cloudflare Workers. O portal serve 10.12 no `index.html` e no Service Worker; o cache `estudo-organizado-v10.12` foi ativado, o reload offline funcionou e o portão de login permaneceu estável por 2 minutos sem requisições, mutações ou long tasks. A sincronização autenticada com dados reais não foi executada porque não havia sessão Google disponível; esse gate permanece `NOT_RUN`.
 
 ## Preflight e preservação
 
@@ -18,7 +20,7 @@ A validação local ficou verde em 3.250 testes unitários, 44 testes no Firebas
 - `main` e `origin/main` estavam em `5d9b6637`; árvore inicial limpa.
 - Worktrees existentes foram inventariados. O checkout da V2 não foi alterado.
 - O checkpoint `.ai/CURRENT.md` era de julho, apontava para `3627b1d` e divergia do GOAL. O estado real do Git foi usado e a divergência foi registrada, sem retomar o trabalho antigo.
-- O GOAL de 23/11 exigia autorização separada para produção, deploy, push/merge remoto e cutover. Este trabalho permaneceu local.
+- O GOAL de 23/11 exigia autorização separada para produção, deploy, push/merge remoto e cutover. A publicação foi autorizada explicitamente em 02/12/2026; push e deploy foram executados após os gates locais.
 - Nenhum IndexedDB, localStorage, cache, outbox ou dado acadêmico real foi limpo, migrado ou restaurado.
 - Backup Git verificável antes das alterações: `output/v1-sync-ui-backup-20261201/estudo-organizado-baseline-5d9b6637.bundle`, 17.593.190 bytes, SHA-256 `5202F8663AB1875AA8C5CE93416DAC49E37C4C0BFD4A5293BBA2227D1BCF637E`. `git bundle verify` confirmou história completa.
 - Espaço inicial no C:: aproximadamente 248 GiB livres (73,92% em uso).
@@ -85,7 +87,10 @@ O incidente real de 216 requisições não foi reproduzido contra produção. As
 | `npm run bump:check` | PASS | `APP_VERSION 10.12` |
 | `git diff --check` | PASS | sem erro de whitespace |
 | `npm run format:check` | FAIL | 176 arquivos do projeto não são Prettier-conformes; não foi feita reformatação global fora do escopo |
-| Produção / dispositivo físico | NOT_RUN | sem autorização de deploy, push ou operação sobre dados reais |
+| Produção publicada | PASS parcial | 10.12 no index/SW; deploy `3482d794-063e-4220-a44a-dafbffd7ea6e`; HTTP 200 |
+| Produção offline e gate | PASS | Service Worker controlando; reload offline; 120 s de gate com 0 requisições/mutações |
+| Sync autenticado real | NOT_RUN | sem sessão Google disponível; nenhum dado real foi tocado |
+| Dispositivo físico | NOT_RUN | sem dispositivo/sessão real no ambiente |
 
 RED/GREEN específicos:
 
@@ -170,7 +175,7 @@ A matriz completa está em `2026-12-01-v1-sync-ui-stability-matrix.csv`. Em toda
 | Autenticação/reconexão | Troca de UID, ACK e retry | E2E + unitário | PASS local |
 | Service Worker | Precache, reload offline e versão | 3 E2E offline + precache | PASS local |
 | Firestore Emulator | Regras, Auth e integração | 8 arquivos / 44 testes | PASS local |
-| Produção | Deploy e dados reais | Sem autorização | NOT_RUN |
+| Produção | Deploy e portal | 10.12, SW/offline/gate | PASS parcial; dados reais NOT_RUN |
 
 ## Gates
 
@@ -181,25 +186,31 @@ A matriz completa está em `2026-12-01-v1-sync-ui-stability-matrix.csv`. Em toda
 | G3 — Interface | PASS local | Zero skeleton em refresh da mesma view; 0 mutações em 20 deltas repetidos; modal/foco/scroll protegidos |
 | G4 — Desempenho | PASS local | Volume, heap, long tasks, CDP e contadores Emulator registrados; billing real não acessível |
 | G5 — Testes | PASS local | Unitário, Playwright, volume, ociosidade e Firebase Emulator verdes; device tests reais continuam fora do ambiente |
-| G6 — Integração | PASS local | Commits locais na `main`; documentação e rollback preparados; remoto e V2 não alterados |
-| G7 — Produção | NOT_RUN | Portal serve 10.06; sync/piscadas reais e homologação física não autorizados |
+| G6 — Integração | PASS | Commits publicados em `origin/main`; documentação e rollback atualizados; V2 preservada |
+| G7 — Produção | PASS parcial | 10.12 servida, SW/offline e gate estáveis; sync autenticado, cenário real e dispositivo físico NOT_RUN |
 
 ## Revisão independente
 
 Três revisores independentes, em modo somente leitura, examinaram o diff. Os dois primeiros orientaram as correções de sobrescrita de formulário, metadata-only com trabalho material, CAS do plano, leitura prematura do cache, baseline reenviado, retry de listener sem backoff, no-op visual e retry de plano reiniciado por deltas alheios. A revisão final, após o último ajuste entre abas, encontrou 1 P1 e 3 P2: save durante a leitura do cache, render adiado não reemitido, ponteiro da Reta Final já aplicado em outra aba e scroll restaurado antes do dashboard assíncrono. Os quatro foram reproduzidos em RED, corrigidos e cobertos por testes; não restou P0/P1 aberto após as correções.
 
-## Produção observada
+## Produção publicada
 
-Consulta somente leitura em 01/12/2026, reconfirmada em 02/12/2026: HTTP 200, `index.html` e Service Worker públicos servindo **10.06**. A versão 10.12 não foi publicada. Nenhum deploy, push, merge ou escrita em Firebase real foi executado.
+- Push: `5d9b6637..a2f50701` para `origin/main` em 02/12/2026.
+- Deploy Cloudflare: versão `3482d794-063e-4220-a44a-dafbffd7ea6e`.
+- `index.html` e Service Worker públicos servindo **10.12**; HTTP 200.
+- Cache do Service Worker: `estudo-organizado-v10.12`; controle após reload confirmado.
+- Reload offline: PASS, sem erros de console ou requisições falhas.
+- Portão sem login: `blocked` estável por 120 s, com 0 requisições, 0 mutações, 0 skeletons e 0 long tasks.
+- Nenhuma escrita em Firebase real, nenhum dado acadêmico lido ou alterado.
 
 ## Git, integração e publicação
 
-- Commits funcionais locais: `ef2ba4a5` (estabilização inicial), `995483c2` (convergência entre abas e volume) e `b5e9010f` (espera de inicialização nos testes de reload). Os commits documentais registram auditoria, métricas e esta consolidação.
-- Branch: `main`; `origin/main` permanece em `5d9b6637`.
+- Commits funcionais: `ef2ba4a5` (estabilização inicial), `995483c2` (convergência entre abas e volume), `b5e9010f` (espera de inicialização nos testes de reload) e `e9a95a28` (correções da revisão final/10.12). Os commits documentais registram auditoria, métricas e esta consolidação.
+- Branch: `main`; `origin/main` recebeu `a2f50701` e o commit documental desta atualização em seguida.
 - `origin/v2` permanece em `7319faea`; não há PR aberto.
-- Não houve push, merge remoto, deploy ou alteração de Firebase real.
+- Push e deploy foram executados; não houve merge remoto, PR ou alteração de Firebase real.
 - A V2 e as worktrees preexistentes não foram alteradas.
-- A versão local é 10.12; a produção pública serve 10.06 e não foi alterada.
+- A versão local e a produção pública são 10.12.
 
 ## Backup e rollback
 
@@ -229,7 +240,6 @@ Para inspecionar sem aplicar: `git diff 5d9b6637..HEAD`. O bundle permite recupe
 ## Limitações e próximo passo
 
 1. Medir reads/writes, CPU, memória e long tasks em dispositivo físico real.
-2. Repetir o cenário “excluir Reta Final antiga/importar nova” com a geração e os dados reais, preservando backup.
-3. Observar dez minutos de ociosidade após estabilização contra o Firestore real, sem limpar a outbox.
-4. Validar o portal publicado somente após autorização explícita de push/deploy.
-5. A confirmação independente posterior às quatro correções finais não foi concluída; a evidência dessa rodada é automatizada (RED/GREEN, E2E e ociosidade).
+2. Autenticar uma sessão Google e repetir o cenário “excluir Reta Final antiga/importar nova” com backup e dados reais; sem sessão disponível, não foi executado.
+3. Observar dez minutos de ociosidade autenticada contra o Firestore real, sem limpar a outbox.
+4. A confirmação independente posterior às quatro correções finais não foi concluída; a evidência dessa rodada é automatizada (RED/GREEN, E2E e ociosidade).

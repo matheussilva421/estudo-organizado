@@ -2,7 +2,7 @@
 
 **Commits funcionais:** `ef2ba4a5`, `995483c2`, `b5e9010f` e o commit de revisão final
 **Versão:** 10.12
-**Branch:** `main`, à frente de `origin/main` (`5d9b6637`).
+**Branch:** `main`, publicada; código em `a2f50701` e documentação no commit seguinte.
 
 ## Estado
 
@@ -14,10 +14,13 @@
 - Ociosidade real de 10 min na build final 10.12: 0 mutações, 0 skeletons, 0 requisições, 0 long tasks, 0 `applyRemoteOperation`; capturas idênticas.
 - Pacote final: 383.079 bytes; C: com 242,87 GiB livres; temporários do Emulator removidos.
 - Volume sintético: 100 a 5.000 eventos; 5.000 navegam em ~416 ms no Chromium local.
-- Sem push, deploy, PR ou escrita em Firebase real.
+- Push `5d9b6637..a2f50701` e deploy Cloudflare `3482d794-063e-4220-a44a-dafbffd7ea6e` executados em 02/12/2026.
+- Produção serve 10.12 no index e no Service Worker; cache `estudo-organizado-v10.12`, reload offline e gate estável por 120 s.
+- Sem PR ou escrita em Firebase real.
+- Sync autenticado real, cenário de exclusão/importação e dispositivo físico permanecem NOT_RUN por falta de sessão Google.
 - A revisão independente posterior às quatro correções finais não foi concluída; a evidência final é automatizada.
-- Homologação em dispositivo físico e produção continuam pendentes; a produção serve 10.06.
+- A produção serve 10.12; homologação autenticada e dispositivo físico continuam pendentes.
 
 ## Próximo passo
 
-Executar homologação física e tráfego real após autorização de publicação. Relatório completo: `docs/reports/2026-12-01-v1-sync-ui-stability.md`. Rollback: `git revert --no-edit 5d9b6637..HEAD`.
+Autenticar uma sessão Google e executar o cenário real de exclusão/importação da Reta Final com backup, além da ociosidade autenticada e do dispositivo físico. Relatório completo: `docs/reports/2026-12-01-v1-sync-ui-stability.md`. Rollback: `git revert --no-edit 5d9b6637..HEAD`.
