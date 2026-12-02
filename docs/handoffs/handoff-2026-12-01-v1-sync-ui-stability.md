@@ -1,7 +1,7 @@
 # Handoff — V1 Sync/UI Stability
 
 **Commits funcionais:** `ef2ba4a5`, `995483c2`, `b5e9010f` e o commit de revisão final
-**Versão:** 10.12
+**Versão:** 10.13
 **Branch:** `main`, publicada; código em `a2f50701` e documentação no commit seguinte.
 
 ## Estado
@@ -18,9 +18,9 @@
 - Produção serve 10.12 no index e no Service Worker; cache `estudo-organizado-v10.12`, reload offline e gate estável por 120 s.
 - Sem PR ou escrita em Firebase real.
 - A sessão Google autenticada carregou 4 editais, 348 eventos e 128 blocos com “Tudo sincronizado”; 10 min reais tiveram 0 mutações, 0 skeletons, 9 Listen e 2 long tasks (54/53 ms). Modal e scroll foram preservados. O cenário destrutivo de exclusão/importação não foi repetido para preservar os dados.
-- P0 residual sintético: após A→B de 128 blocos pela UI, o primeiro cliente e o reload ficam em B, mas um segundo cliente novo falha o bootstrap com `record topology or sanitation mismatch` (264 remotos vs 265 reconstruídos; `meta:planejamentoArquivado` extra e `edital.disciplinas[0]` nulo na árvore).
+- P0 corrigido: o registro `meta:planejamentoArquivado` não é mais criado para valor nulo. E2E A→B de 128 blocos passou com 774 operações, 0 conflitos, reload e segundo cliente com 128 blocos; 60 s de ociosidade sem mutações, skeletons, long tasks ou mudança no indicador.
 - A revisão independente posterior às quatro correções finais não foi concluída; a evidência final é automatizada.
-- A produção serve 10.12; falta apenas o cenário destrutivo de exclusão/importação e o dispositivo físico.
+- A produção serve 10.12; a correção do P0 está na 10.13 local, ainda não publicada. Falta o cenário destrutivo de exclusão/importação e o dispositivo físico.
 
 ## Próximo passo
 

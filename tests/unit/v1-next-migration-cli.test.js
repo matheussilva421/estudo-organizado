@@ -195,7 +195,8 @@ describe('V1 migration CLI', () => {
     const verified = await execute('verify', context);
     expect(verified.exitCode).toBe(0);
     expect(verified.result.status).toBe('PASS');
-    expect(verified.result.documentsRead).toBe(14);
+    // planejamentoArquivado:null is represented by the root slot, not a meta document.
+    expect(verified.result.documentsRead).toBe(13);
     expect(context.gateway.listCalls.map(path => path.at(-1)).sort())
       .toEqual([...COLLECTION_NAMES].sort());
 

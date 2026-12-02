@@ -193,6 +193,15 @@ describe('V1 next backup codec', () => {
     expect(reconstituteBackupV12(convertBackupV12(raw).records)).toStrictEqual(raw);
   });
 
+  it('does not emit a meta record for a cleared planejamentoArquivado', () => {
+    const raw = business();
+    raw.planejamentoArquivado = null;
+    const converted = convertBackupV12(raw);
+    expect(converted.records.meta.some(record =>
+      record.key === 'meta:planejamentoArquivado')).toBe(false);
+    expect(reconstituteBackupV12(converted.records).planejamentoArquivado).toBeNull();
+  });
+
   it('preserves both tombstone origins even for the same historical entity', () => {
     const raw = business();
     raw.config.entityTombstones = structuredClone(raw.syncTombstones);

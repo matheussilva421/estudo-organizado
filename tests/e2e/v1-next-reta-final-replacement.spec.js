@@ -20,8 +20,6 @@ let sequence = 0;
 
 test.skip(!process.env.AUTH_EMULATOR_HOST && !process.env.FIREBASE_AUTH_EMULATOR_HOST,
   'exige Auth Emulator real');
-test.fixme(true,
-  'P0 residual: segundo cliente nao reconstitui a baseline apos A->B; ver output/v1-final-closeout/reta-replacement-128-failure.json');
 test.describe.configure({ timeout: 15 * 60_000 });
 
 function nextEmail() {

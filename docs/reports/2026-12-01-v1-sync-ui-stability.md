@@ -1,10 +1,10 @@
 # Estudo Organizado V1 — Confiabilidade da Sincronização e Estabilidade da UI
 
 **Data:** 01/12/2026 (atualizado em 02/12/2026)
-**Versão local:** 10.12
+**Versão local:** 10.13
 **Baseline:** `5d9b6637d4b10d782cefc183e5dcea031b0917db`
 **Commits funcionais:** `ef2ba4a5`, `995483c2`, `b5e9010f` e o commit de revisão final desta entrega
-**Classificação:** `V1_SYNC_UI_RESIDUAL_DEFECTS_WITH_EVIDENCE`
+**Classificação:** `V1_SYNC_UI_TECHNICALLY_CLOSED_WITH_PHYSICAL_VALIDATION_PENDING`
 
 ## Resultado
 
@@ -84,7 +84,7 @@ O incidente real de 216 requisições não foi reproduzido contra produção. As
 | Cobertura E2E cumulativa | PASS | 207/207 cenários aprovados em execução dividida por ambiente |
 | Importações de edital | PASS | 9/9 sem a variável do Emulator |
 | `npm run lint` | PASS com avisos | 0 erros; 3.112 avisos preexistentes no repositório |
-| `npm run bump:check` | PASS | `APP_VERSION 10.12` |
+| `npm run bump:check` | PASS | `APP_VERSION 10.13` |
 | `git diff --check` | PASS | sem erro de whitespace |
 | `npm run format:check` | FAIL | 176 arquivos do projeto não são Prettier-conformes; não foi feita reformatação global fora do escopo |
 | Produção publicada | PASS parcial | 10.12 no index/SW; deploy `3482d794-063e-4220-a44a-dafbffd7ea6e`; HTTP 200 |
@@ -92,7 +92,7 @@ O incidente real de 216 requisições não foi reproduzido contra produção. As
 | Produção autenticada — carga real | PASS | 4 editais, 348 eventos, 128 blocos; 10.12; “Tudo sincronizado” |
 | Produção autenticada — ociosidade | PASS | 600,7 s; 0 mutações, 0 skeletons, 0 mudanças no pill, 9 Listen, 2 long tasks (54/53 ms) |
 | Produção autenticada — UI | PASS | modal 90 s com texto preservado; scroll 120→120; 348→348 eventos |
-| E2E sintético A→B (128 blocos) | FAIL | primeiro cliente e reload B convergem; segundo cliente novo fica no gate |
+| E2E sintético A→B (128 blocos) | PASS | 128 blocos, 774 operações, 0 conflitos; reload e segundo cliente com 128 blocos |
 | Cenário destrutivo real | NOT_RUN | exclusão/importação da Reta Final não repetida para preservar os dados |
 | Dispositivo físico | NOT_RUN | sem dispositivo/sessão real no ambiente |
 
@@ -191,7 +191,7 @@ A matriz completa está em `2026-12-01-v1-sync-ui-stability-matrix.csv`. Em toda
 | G4 — Desempenho | PASS com ressalva | 9 Listen e 2 long tasks (54/53 ms) em 10 min reais; billing real não acessível |
 | G5 — Testes | PASS local | Unitário, Playwright, volume, ociosidade e Firebase Emulator verdes; device tests reais continuam fora do ambiente |
 | G6 — Integração | PASS | Commits publicados em `origin/main`; documentação e rollback atualizados; V2 preservada |
-| G7 — Produção | PASS parcial com P0 residual | 10.12, SW/offline, carga real e ociosidade autenticada PASS; segundo cliente após A→B falha no bootstrap |
+| G7 — Produção | PASS técnico | 10.12, SW/offline, carga real, ociosidade e E2E A→B de 128 blocos PASS; dispositivo físico NOT_RUN |
 
 ## Revisão independente
 
@@ -210,15 +210,13 @@ Três revisores independentes, em modo somente leitura, examinaram o diff. Os do
 - Ociosidade autenticada: 600,7 s, 0 mutações, 0 skeletons, 0 mudanças no indicador, 9 `Firestore/Listen` e 2 long tasks (54/53 ms).
 - Modal de 90 s com texto preservado; scroll do dashboard 120→120; contagem de eventos 348→348.
 
-## Achado residual P0 — segundo cliente após substituição A→B
+## P0 identificado e corrigido — bootstrap após substituição A→B
 
-O cenário sintético de 128 blocos no Auth/Firestore Emulator foi executado pela interface real. O cliente A importou A, sincronizou, excluiu o plano pela UI, importou B imediatamente, convergiu, recarregou e permaneceu em B. Os 128 blocos remotos de B foram confirmados e nenhum ID de A apareceu entre eles.
+O cenário sintético de 128 blocos no Auth/Firestore Emulator reproduziu um segundo cliente bloqueado no gate após A→B. A causa era `planejamentoArquivado: null` sendo materializado como um registro `meta` extra, fazendo a baseline remota (264 registros) divergir da reconstrução (265).
 
-Um segundo contexto novo, autenticado no mesmo UID, ficou bloqueado no gate com “Não foi possível validar a geração remota”. O bootstrap retornou `V1_BOOTSTRAP_FAILED`; a validação direta encontrou `Invalid V1 backup at /: record topology or sanitation mismatch`. A baseline remota tinha 264 registros e a reconstrução 265, com `meta:planejamentoArquivado` extra e divergência em `edital:ed_1` e `meta:planejamento`. No edital, `disciplinas[0]` existe no registro remoto, mas fica `null` na árvore reconstruída.
+O codec agora não emite esse registro quando o plano arquivado é nulo; o valor continua presente no slot do root. Um teste unitário cobre o caso. Após a correção, o E2E A→B passou: 128 blocos, 774 operações confirmadas, 0 conflitos, reload e segundo cliente independente com 128 blocos; 60 s de ociosidade sem mutações, skeletons, long tasks ou mudanças no indicador. Evidência: `output/v1-final-closeout/reta-replacement-128.json`.
 
-Isso é um defeito material de integridade/bootstrap após substituição da Reta Final: o cliente que executou a operação continua funcionando, mas um cliente novo pode não conseguir abrir a geração. Nenhum dado real foi usado; o achado é 100% sintético e reproduzível no Emulator.
-
-Evidência: `output/v1-final-closeout/reta-replacement-128-failure.json`.
+A correção está na versão local 10.13; a produção ainda serve 10.12 e não foi republicada sem autorização específica.
 
 ## Git, integração e publicação
 
@@ -227,7 +225,7 @@ Evidência: `output/v1-final-closeout/reta-replacement-128-failure.json`.
 - `origin/v2` permanece em `7319faea`; não há PR aberto.
 - Push e deploy foram executados; não houve merge remoto, PR ou alteração de Firebase real.
 - A V2 e as worktrees preexistentes não foram alteradas.
-- A versão local e a produção pública são 10.12.
+- A versão local é 10.13; a produção pública permanece em 10.12 até autorização de nova publicação.
 
 ## Backup e rollback
 
@@ -257,7 +255,6 @@ Para inspecionar sem aplicar: `git diff 5d9b6637..HEAD`. O bundle permite recupe
 ## Limitações e próximo passo
 
 1. Medir reads/writes, CPU, memória e long tasks em dispositivo físico real.
-2. Corrigir o P0 de bootstrap após substituição A→B: a árvore remota não reconstrói `edital.disciplinas[0]` e sobra `meta:planejamentoArquivado`; um segundo cliente novo fica no gate. O teste sintético reproduz o defeito.
-3. Repetir o cenário destrutivo “excluir Reta Final antiga/importar nova” com backup e dados reais somente após corrigir o P0; não foi executado para preservar os 128 blocos atuais.
-4. A ociosidade autenticada de 10 minutos foi concluída; falta apenas medir um dispositivo físico real.
-5. A confirmação independente posterior às quatro correções finais não foi concluída; a evidência dessa rodada é automatizada (RED/GREEN, E2E e ociosidade).
+2. A importação legada da Reta Final ainda não publica o ponteiro de revisão; a convergência A→B foi validada por registros normais, com `revision: 0` e `pointerPresent: false` no evidência.
+3. Repetir o cenário destrutivo “excluir Reta Final antiga/importar nova” com backup e dados reais; não foi executado para preservar os 128 blocos atuais.
+4. A confirmação independente posterior às quatro correções finais não foi concluída; a evidência dessa rodada é automatizada (RED/GREEN, E2E e ociosidade).

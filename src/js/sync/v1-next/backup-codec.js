@@ -284,6 +284,13 @@ export function convertBackupV12(raw) {
   }
   for (const name of META_FIELDS) {
     if (!own(tree, name)) continue;
+    // A cleared archived plan is represented by the root null slot; emitting
+    // a separate meta record would make an equivalent remote baseline fail
+    // topology reconstruction with an extra document.
+    if (name === 'planejamentoArquivado' && tree[name] == null) {
+      tree[name] = null;
+      continue;
+    }
     add('meta', 'meta', name, [name], tree[name]);
     tree[name] = null;
   }
