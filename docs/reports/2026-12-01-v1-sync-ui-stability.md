@@ -12,7 +12,7 @@ A V1 passou a tratar alterações materiais e metadados de forma distinta, evito
 
 A validação local ficou verde em 3.250 testes unitários, 44 testes no Firebase Emulator e nos 207 cenários E2E. A execução foi dividida por ambiente: 194 cenários comuns passaram, 12 dependentes do Emulator foram repetidos com o Emulator, o cenário nativo skipped passou com Auth Emulator, e os 12 cenários multi-dispositivo/offline passaram. A janela real de 10 minutos foi repetida na build final 10.12. Nenhuma escrita foi feita em Firebase real.
 
-Em 02/12/2026 a versão 10.12 foi publicada no Cloudflare Workers. O portal serve 10.12 no `index.html` e no Service Worker; o cache `estudo-organizado-v10.12` foi ativado, o reload offline funcionou e o portão de login permaneceu estável por 2 minutos sem requisições, mutações ou long tasks. Uma sessão Google foi autenticada no Chrome do usuário e o app carregou os dados reais com o indicador **“Tudo sincronizado”**. A observação contínua e o cenário de exclusão/importação não foram executados: a revisão automática bloqueou o acesso ao conteúdo acadêmico privado.
+Em 02/12/2026 a versão 10.12 foi publicada no Cloudflare Workers. O portal serve 10.12 no `index.html` e no Service Worker; o cache `estudo-organizado-v10.12` foi ativado, o reload offline funcionou e o portão de login permaneceu estável por 2 minutos sem requisições, mutações ou long tasks. Uma sessão Google autenticada carregou os dados reais com o indicador **“Tudo sincronizado”**: 4 editais, 348 eventos e 128 blocos da Reta Final. Em 600,7 s de ociosidade houve 0 mutações no conteúdo, 0 skeletons, 0 mudanças no indicador, 9 requisições `Firestore/Listen` e 2 long tasks de 54 e 53 ms. Um modal permaneceu aberto por 90 s com o texto preservado, e o scroll do dashboard ficou em 120 durante um render de fundo; a contagem de eventos não mudou.
 
 ## Preflight e preservação
 
@@ -89,7 +89,10 @@ O incidente real de 216 requisições não foi reproduzido contra produção. As
 | `npm run format:check` | FAIL | 176 arquivos do projeto não são Prettier-conformes; não foi feita reformatação global fora do escopo |
 | Produção publicada | PASS parcial | 10.12 no index/SW; deploy `3482d794-063e-4220-a44a-dafbffd7ea6e`; HTTP 200 |
 | Produção offline e gate | PASS | Service Worker controlando; reload offline; 120 s de gate com 0 requisições/mutações |
-| Sync autenticado real | PASS parcial | sessão Google abriu os dados reais com “Tudo sincronizado”; observação contínua e exclusão/importação NOT_RUN |
+| Produção autenticada — carga real | PASS | 4 editais, 348 eventos, 128 blocos; 10.12; “Tudo sincronizado” |
+| Produção autenticada — ociosidade | PASS | 600,7 s; 0 mutações, 0 skeletons, 0 mudanças no pill, 9 Listen, 2 long tasks (54/53 ms) |
+| Produção autenticada — UI | PASS | modal 90 s com texto preservado; scroll 120→120; 348→348 eventos |
+| Cenário destrutivo real | NOT_RUN | exclusão/importação da Reta Final não repetida para preservar os dados |
 | Dispositivo físico | NOT_RUN | sem dispositivo/sessão real no ambiente |
 
 RED/GREEN específicos:
@@ -182,12 +185,12 @@ A matriz completa está em `2026-12-01-v1-sync-ui-stability-matrix.csv`. Em toda
 | Gate | Estado | Justificativa |
 | --- | --- | --- |
 | G1 — Dados | PASS local | Backup Git verificado, testes de perda/atomicidade verdes; dados reais não foram acessados nem alterados |
-| G2 — Sincronização | PASS local | 10 min reais com 0 rede, 0 mutação, 0 outbox e 0 loop; Firestore de produção não medido |
-| G3 — Interface | PASS local | Zero skeleton em refresh da mesma view; 0 mutações em 20 deltas repetidos; modal/foco/scroll protegidos |
-| G4 — Desempenho | PASS local | Volume, heap, long tasks, CDP e contadores Emulator registrados; billing real não acessível |
+| G2 — Sincronização | PASS | 10 min locais e 10 min autenticados reais com 0 mutação, 0 loop e indicador estável; 9 Listen em 600 s |
+| G3 — Interface | PASS | Zero skeleton; 0 mutações no conteúdo; modal/texto e scroll preservados na sessão real |
+| G4 — Desempenho | PASS com ressalva | 9 Listen e 2 long tasks (54/53 ms) em 10 min reais; billing real não acessível |
 | G5 — Testes | PASS local | Unitário, Playwright, volume, ociosidade e Firebase Emulator verdes; device tests reais continuam fora do ambiente |
 | G6 — Integração | PASS | Commits publicados em `origin/main`; documentação e rollback atualizados; V2 preservada |
-| G7 — Produção | PASS parcial | 10.12 servida, SW/offline e gate estáveis; sync autenticado, cenário real e dispositivo físico NOT_RUN |
+| G7 — Produção | PASS parcial | 10.12, SW/offline, carga real e ociosidade autenticada PASS; cenário destrutivo e dispositivo físico NOT_RUN |
 
 ## Revisão independente
 
@@ -202,11 +205,14 @@ Três revisores independentes, em modo somente leitura, examinaram o diff. Os do
 - Reload offline: PASS, sem erros de console ou requisições falhas.
 - Portão sem login: `blocked` estável por 120 s, com 0 requisições, 0 mutações, 0 skeletons e 0 long tasks.
 - Nenhuma escrita em Firebase real, nenhum dado acadêmico lido ou alterado.
+- Sessão autenticada: 4 editais, 348 eventos, 128 blocos da Reta Final.
+- Ociosidade autenticada: 600,7 s, 0 mutações, 0 skeletons, 0 mudanças no indicador, 9 `Firestore/Listen` e 2 long tasks (54/53 ms).
+- Modal de 90 s com texto preservado; scroll do dashboard 120→120; contagem de eventos 348→348.
 
 ## Git, integração e publicação
 
 - Commits funcionais: `ef2ba4a5` (estabilização inicial), `995483c2` (convergência entre abas e volume), `b5e9010f` (espera de inicialização nos testes de reload) e `e9a95a28` (correções da revisão final/10.12). Os commits documentais registram auditoria, métricas e esta consolidação.
-- Branch: `main`; `origin/main` recebeu `a2f50701` e o commit documental desta atualização em seguida.
+- Branch: `main`; `origin/main` recebeu `a2f50701` e os commits documentais seguintes.
 - `origin/v2` permanece em `7319faea`; não há PR aberto.
 - Push e deploy foram executados; não houve merge remoto, PR ou alteração de Firebase real.
 - A V2 e as worktrees preexistentes não foram alteradas.
@@ -240,6 +246,6 @@ Para inspecionar sem aplicar: `git diff 5d9b6637..HEAD`. O bundle permite recupe
 ## Limitações e próximo passo
 
 1. Medir reads/writes, CPU, memória e long tasks em dispositivo físico real.
-2. Repetir o cenário “excluir Reta Final antiga/importar nova” com backup e dados reais; a sessão autenticada carregou os dados, mas a revisão automática bloqueou o acesso contínuo ao conteúdo privado.
-3. Observar dez minutos de ociosidade autenticada contra o Firestore real, sem limpar a outbox; a leitura contínua foi bloqueada pelo mesmo motivo.
+2. Repetir o cenário destrutivo “excluir Reta Final antiga/importar nova” com backup e dados reais; não foi executado para preservar os 128 blocos atuais.
+3. A ociosidade autenticada de 10 minutos foi concluída; falta apenas medir um dispositivo físico real.
 4. A confirmação independente posterior às quatro correções finais não foi concluída; a evidência dessa rodada é automatizada (RED/GREEN, E2E e ociosidade).

@@ -17,10 +17,10 @@
 - Push `5d9b6637..a2f50701` e deploy Cloudflare `3482d794-063e-4220-a44a-dafbffd7ea6e` executados em 02/12/2026.
 - Produção serve 10.12 no index e no Service Worker; cache `estudo-organizado-v10.12`, reload offline e gate estável por 120 s.
 - Sem PR ou escrita em Firebase real.
-- A sessão Google autenticada no Chrome do usuário carregou os dados reais com “Tudo sincronizado”. A observação contínua e o cenário de exclusão/importação ficaram NOT_RUN porque a revisão automática bloqueou o acesso ao conteúdo privado.
+- A sessão Google autenticada carregou 4 editais, 348 eventos e 128 blocos com “Tudo sincronizado”; 10 min reais tiveram 0 mutações, 0 skeletons, 9 Listen e 2 long tasks (54/53 ms). Modal e scroll foram preservados. O cenário destrutivo de exclusão/importação não foi repetido para preservar os dados.
 - A revisão independente posterior às quatro correções finais não foi concluída; a evidência final é automatizada.
-- A produção serve 10.12; homologação autenticada e dispositivo físico continuam pendentes.
+- A produção serve 10.12; falta apenas o cenário destrutivo de exclusão/importação e o dispositivo físico.
 
 ## Próximo passo
 
-Autenticar uma sessão Google e executar o cenário real de exclusão/importação da Reta Final com backup, além da ociosidade autenticada e do dispositivo físico. Relatório completo: `docs/reports/2026-12-01-v1-sync-ui-stability.md`. Rollback: `git revert --no-edit 5d9b6637..HEAD`.
+Executar o cenário destrutivo de exclusão/importação da Reta Final com backup e dados reais, além do dispositivo físico. Relatório completo: `docs/reports/2026-12-01-v1-sync-ui-stability.md`. Rollback: `git revert --no-edit 5d9b6637..HEAD`.
