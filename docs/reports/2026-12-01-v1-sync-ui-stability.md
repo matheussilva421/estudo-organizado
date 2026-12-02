@@ -223,3 +223,4 @@ Para inspecionar sem aplicar: `git diff 5d9b6637..HEAD`. O bundle permite recupe
 2. Repetir o cenário “excluir Reta Final antiga/importar nova” com a geração e os dados reais, preservando backup.
 3. Observar dez minutos de ociosidade após estabilização contra o Firestore real, sem limpar a outbox.
 4. Validar o portal publicado somente após autorização explícita de push/deploy.
+5. A confirmação independente posterior às quatro correções finais não foi concluída; a evidência dessa rodada é automatizada (RED/GREEN, E2E e ociosidade).

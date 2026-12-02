@@ -14,6 +14,7 @@
 - Ociosidade real de 10 min na build final 10.12: 0 mutações, 0 skeletons, 0 requisições, 0 long tasks, 0 `applyRemoteOperation`; capturas idênticas.
 - Volume sintético: 100 a 5.000 eventos; 5.000 navegam em ~416 ms no Chromium local.
 - Sem push, deploy, PR ou escrita em Firebase real.
+- A revisão independente posterior às quatro correções finais não foi concluída; a evidência final é automatizada.
 - Homologação em dispositivo físico e produção continuam pendentes; a produção serve 10.06.
 
 ## Próximo passo
