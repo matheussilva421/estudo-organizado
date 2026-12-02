@@ -18,6 +18,7 @@
 - Produção serve 10.12 no index e no Service Worker; cache `estudo-organizado-v10.12`, reload offline e gate estável por 120 s.
 - Sem PR ou escrita em Firebase real.
 - A sessão Google autenticada carregou 4 editais, 348 eventos e 128 blocos com “Tudo sincronizado”; 10 min reais tiveram 0 mutações, 0 skeletons, 9 Listen e 2 long tasks (54/53 ms). Modal e scroll foram preservados. O cenário destrutivo de exclusão/importação não foi repetido para preservar os dados.
+- P0 residual sintético: após A→B de 128 blocos pela UI, o primeiro cliente e o reload ficam em B, mas um segundo cliente novo falha o bootstrap com `record topology or sanitation mismatch` (264 remotos vs 265 reconstruídos; `meta:planejamentoArquivado` extra e `edital.disciplinas[0]` nulo na árvore).
 - A revisão independente posterior às quatro correções finais não foi concluída; a evidência final é automatizada.
 - A produção serve 10.12; falta apenas o cenário destrutivo de exclusão/importação e o dispositivo físico.
 

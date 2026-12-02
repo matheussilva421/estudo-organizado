@@ -637,12 +637,12 @@ export async function createV1T11Harness({ projectId }) {
   return { environment, hub: new V1T11Harness(environment) };
 }
 
-export async function waitForAppReady(page) {
+export async function waitForAppReady(page, timeout = 20_000) {
   await page.waitForFunction(() => {
     const title = document.querySelector('#topbar-title')?.textContent;
     return Boolean(title && title !== 'Preparando dados' &&
-      !document.querySelector('[data-v1-sync-gate]') && window.state);
-  }, null, { timeout: 20_000 });
+      !document.body.classList.contains('v1-sync-gated') && window.state);
+  }, null, { timeout, polling: 250 });
 }
 
 export async function waitForWorker(page) {
