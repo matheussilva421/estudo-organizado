@@ -12,6 +12,7 @@
 - E2E: 207/207 cenários PASS em execução dividida. Na passagem comum, 194 passaram; 12 dependentes do Emulator foram repetidos com o Emulator; o cenário nativo skipped passou com Auth Emulator; os 12 multi-dispositivo/offline passaram.
 - Importação de edital sem variável de Emulator: 9/9 PASS.
 - Ociosidade real de 10 min na build final 10.12: 0 mutações, 0 skeletons, 0 requisições, 0 long tasks, 0 `applyRemoteOperation`; capturas idênticas.
+- Pacote final: 383.079 bytes; C: com 242,87 GiB livres; temporários do Emulator removidos.
 - Volume sintético: 100 a 5.000 eventos; 5.000 navegam em ~416 ms no Chromium local.
 - Sem push, deploy, PR ou escrita em Firebase real.
 - A revisão independente posterior às quatro correções finais não foi concluída; a evidência final é automatizada.

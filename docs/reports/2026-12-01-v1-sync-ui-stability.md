@@ -217,6 +217,15 @@ git revert --no-edit 5d9b6637..HEAD
 
 Para inspecionar sem aplicar: `git diff 5d9b6637..HEAD`. O bundle permite recuperar o baseline completo sem depender de conexão.
 
+## Armazenamento
+
+- Espaço inicial: aproximadamente 248 GiB livres.
+- Espaço final: **242,87 GiB livres**.
+- Pacote ZIP final: **383.079 bytes**; `output/` mediu 18.812.895 bytes.
+- Temporários removidos: JRE/Emulator (200,96 MB), `firestore-debug.log` e `test-results`.
+- `node_modules` (588 MB), `.git` (46 MB) e `output` (19 MB) foram medidos; não há resíduo volumoso no projeto.
+- A variação de aproximadamente 5,1 GiB ocorreu fora do workspace e não foi atribuída a dados do app. Nenhum IndexedDB, localStorage, cache, outbox ou dado acadêmico foi limpo.
+
 ## Limitações e próximo passo
 
 1. Medir reads/writes, CPU, memória e long tasks em dispositivo físico real.
