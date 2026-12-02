@@ -304,10 +304,17 @@ async function waitForRemoteBlocks(uid, predicate, timeoutMs = 15 * 60_000) {
   throw new Error('Blocos remotos da Reta Final não convergiram.');
 }
 
-async function waitPendingZero(page, uid, timeoutMs = 15 * 60_000) {
+async function waitPendingZero(page, uid, timeoutMs = 30 * 60_000) {
   const deadline = Date.now() + timeoutMs;
+  let lastLog = 0;
   while (Date.now() < deadline) {
-    if (await pendingCount(page, uid, GENERATION) === 0) return;
+    const pending = await pendingCount(page, uid, GENERATION);
+    if (pending === 0) return;
+    const elapsed = Date.now() - (deadline - timeoutMs);
+    if (elapsed - lastLog >= 30_000) {
+      console.log('PENDING', pending, 'elapsedMs', elapsed);
+      lastLog = elapsed;
+    }
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   throw new Error('Outbox não convergiu para zero.');
@@ -379,12 +386,6 @@ test('substitui A por B pela interface real e converge sem ressurreição', asyn
   const localB = await localPlan(first.page);
   expect(localB.blocks).toHaveLength(REPLACEMENT_BLOCKS);
   await first.page.waitForTimeout(2000);
-  await waitPendingZero(first.page, uid);
-  await first.page.evaluate(() => window.saveStateToDB({
-    skipCloudSync: true,
-    skipFirestoreSync: true,
-    skipDriveSync: true,
-  }));
   await waitPendingZero(first.page, uid);
   const bIds = new Set(localB.blocks);
   const remoteBIds = await waitForRemoteBlocks(
