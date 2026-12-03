@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { createE2EState } from '../helpers/e2e-state.js';
 
 const UID = 'uid_e2e_v1_status';
@@ -157,6 +158,25 @@ async function exitWarning(page) {
 }
 
 test.describe('V1 sync status UX', () => {
+  test('downloads a V1 diagnostic from the Sync Center without sending a write', async ({ page }) => {
+    await installHarness(page, { mode: 'ack' });
+    await page.goto('/');
+    await openConfig(page);
+    const before = await page.evaluate(() => window.__V1_STATUS_TEST__.applies.length);
+
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Baixar diagnóstico de sincronização' }).click(),
+    ]);
+
+    expect(download.suggestedFilename()).toMatch(/^sync-log-\d+\.json$/);
+    const contents = await readFile(await download.path(), 'utf8');
+    expect(JSON.parse(contents)).toMatchObject({ firestore: { mode: 'v1', conflictGroups: [] } });
+    expect(contents).not.toContain(UID);
+    expect(contents).not.toContain(GENERATION);
+    expect(await page.evaluate(() => window.__V1_STATUS_TEST__.applies.length)).toBe(before);
+  });
+
   test('warns on the first exit from Home with a durable outbox, without visiting Config', async ({ page }) => {
     await installHarness(page, { mode: 'ack' });
     await page.goto('/');

@@ -7,7 +7,7 @@
  * failing without exposing the user's actual study data.
  */
 
-import { getActiveV1Context, getLocalSyncStatus, getPendingOperations, state } from '../store.js?v=8.37';
+import { getActiveV1Context, getLocalSyncStatus, getPendingOperations, listLocalConflicts, state } from '../store.js?v=8.37';
 import { getFirestoreSyncStatus } from './firestore-sync-engine.js?v=8.37';
 import { getPendingFirestoreSnapshot } from './firestore-outbox.js?v=8.37';
 import { getSyncCreds, getSyncConfig } from '../cloud-sync.js?v=8.37';
@@ -15,7 +15,9 @@ import { RATE_LIMITED, readPersistedRateLimit } from './v1-next/rate-limit.js';
 
 // The version baked at write time. Each APP_VERSION bump should also touch
 // this constant so the log surfaces the JS module version actually loaded.
-const DIAGNOSTIC_BUILD_VERSION = '10.17';
+const DIAGNOSTIC_BUILD_VERSION = '10.18';
+const SAFE_CONFLICT_COLLECTIONS = ['editais', 'disciplinas', 'eventos', 'habitos', 'retaFinalBlocos', 'meta', 'tombstones'];
+const SAFE_CONFLICT_REASONS = ['revision', 'local-stale', 'tombstone', 'reta-final-stale', 'reta-final-op-conflict'];
 
 function safeCount(arr) {
   return Array.isArray(arr) ? arr.length : 0;
@@ -88,6 +90,20 @@ export async function buildSyncDiagnostic() {
       firestore.nextQueueHeadRetryAt = Number.isFinite(nextRetry) ? new Date(nextRetry).toISOString() : null;
     } catch {
       firestore.localQueueUnavailable = true;
+    }
+    try {
+      const groups = new Map();
+      for (const item of await listLocalConflicts(uid, generationId)) {
+        if (item.status === 'resolved') continue;
+        const collection = SAFE_CONFLICT_COLLECTIONS.includes(item.collection) ? item.collection : 'other';
+        const reason = SAFE_CONFLICT_REASONS.includes(item.reason) ? item.reason : 'other';
+        const key = collection + ':' + reason;
+        if (!groups.has(key)) groups.set(key, { collection, reason, count: 0 });
+        groups.get(key).count += 1;
+      }
+      firestore.conflictGroups = [...groups.values()];
+    } catch {
+      firestore.conflictGroupsUnavailable = true;
     }
     const quota = readPersistedRateLimit(context);
     firestore.persistedRateLimit = quota && quota.until > Date.now()

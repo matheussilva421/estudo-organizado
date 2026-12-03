@@ -656,6 +656,10 @@ function renderQuietSyncCenterCard() {
           : "Edite normalmente — suas alterações ficam salvas neste dispositivo. Use o botão abaixo para enviar para a nuvem quando quiser."}</div>
 
         ${v1StatusMarkup}
+        ${v1Status ? `
+          <button type="button" class="btn btn-ghost btn-sm" data-action="download-sync-log">
+            Baixar diagnóstico de sincronização
+          </button>` : ''}
 
         ${v1Status || isLegacySyncBlocked() ? '' : `
         <div class="sync-manual-primary">

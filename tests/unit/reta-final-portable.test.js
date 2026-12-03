@@ -176,6 +176,26 @@ describe("validateRetaFinalPortable", () => {
 });
 
 describe("exportRetaFinalPortable", () => {
+  it("exports all blocks of an existing plan above the import limit", () => {
+    const source = plan();
+    const [template] = source.retaFinal.blocos;
+    source.retaFinal.blocos = Array.from({ length: 500 }, (_, ordem) => ({
+      ...template,
+      id: `existing-${ordem}`,
+      ordem,
+    }));
+
+    const portable = exportRetaFinalPortable(source);
+
+    expect(portable.blocos.map(({ id }) => id))
+      .toEqual(source.retaFinal.blocos.map(({ id }) => id));
+    expect(portable.blocos[499]).not.toHaveProperty("historico");
+    expect(validateRetaFinalPortable(portable)).toMatchObject({
+      valid: false,
+      errors: [expect.stringContaining("limite de 256 blocos")],
+    });
+  });
+
   it("rejects a duplicated aulaId reference inside one block", () => {
     const portable = exportRetaFinalPortable(plan());
     portable.blocos[0].topicos = [

@@ -170,7 +170,7 @@ function addError(errors, message) {
   if (!errors.includes(message)) errors.push(message);
 }
 
-function validateV2(payload) {
+function validateV2(payload, { enforceImportLimit = true } = {}) {
   const errors = [];
   if (payload.versao !== 2) addError(errors, 'Campo "versao" deve ser 2.');
   if (payload.tipo !== "reta_final")
@@ -193,7 +193,7 @@ function validateV2(payload) {
   if (payload.capacidade !== undefined && !validCapacity(payload.capacidade)) {
     addError(errors, 'Campo "capacidade" inválido.');
   }
-  if (Array.isArray(payload.blocos) && payload.blocos.length > MAX_RETA_FINAL_BLOCKS) {
+  if (enforceImportLimit && Array.isArray(payload.blocos) && payload.blocos.length > MAX_RETA_FINAL_BLOCKS) {
     addError(errors, `Reta Final excede o limite de ${MAX_RETA_FINAL_BLOCKS} blocos.`);
   }
   if (
@@ -399,8 +399,8 @@ export function exportRetaFinalPortable(plan) {
           : {}),
       })),
   };
-  const validation = validateRetaFinalPortable(payload);
-  if (!validation.valid)
-    throw new TypeError("Plano v2 inválido: " + validation.errors.join(" "));
+  const errors = validateV2(payload, { enforceImportLimit: false });
+  if (errors.length)
+    throw new TypeError("Plano v2 inválido: " + errors.join(" "));
   return payload;
 }
