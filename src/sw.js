@@ -1,4 +1,4 @@
-const APP_VERSION = '10.16';
+const APP_VERSION = '10.17';
 const CACHE_NAME = `estudo-organizado-v${APP_VERSION}`;
 
 const ASSET_PATHS = [
@@ -336,8 +336,13 @@ self.addEventListener('fetch', (evt) => {
         return await networkFirst(request);
       } catch {
         const cache = await caches.open(CACHE_NAME);
-        return (await cache.match(`./index.html?v=${APP_VERSION}`)) ||
-          (await cache.match(request)) || (await cache.match('./')) || self.Response.error();
+        // Cloudflare redirects /index.html to /. A redirected cached response
+        // cannot satisfy a navigation whose redirect mode is manual.
+        for (const key of ['./', request, `./index.html?v=${APP_VERSION}`]) {
+          const cached = await cache.match(key);
+          if (cached && !cached.redirected) return cached;
+        }
+        return self.Response.error();
       }
     })());
     return;

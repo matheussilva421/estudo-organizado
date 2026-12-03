@@ -124,6 +124,18 @@ describe('service worker fetch routing', () => {
     expect(shellCache.match.mock.calls[1][1]).toEqual({ ignoreSearch: true });
   });
 
+  it('serves the direct root shell instead of a redirected index when offline', async () => {
+    const onFetch = await loadServiceWorker();
+    const root = { redirected: false, body: 'offline app shell' };
+    shellCache.match.mockImplementation(async key => key === './' ? root : { redirected: true });
+    globalThis.fetch = vi.fn().mockRejectedValue(new Error('offline'));
+    const evt = fakeEvent('/?offline=1', { destination: 'document', mode: 'navigate' });
+
+    onFetch(evt);
+
+    await expect(evt.respondWith.mock.calls[0][0]).resolves.toBe(root);
+  });
+
   it('serves the Reta Final schema from the new offline shell after a cache update', async () => {
     const onFetch = await loadServiceWorker();
     const cachedSchema = { body: 'export function migrateRetaFinalV2() {}' };
