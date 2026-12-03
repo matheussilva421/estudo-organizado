@@ -56,3 +56,14 @@ Worktree isolado em C:/Users/slvma/.codex/worktrees/release-a-spark/estudo-organ
 
 - Gates da Release A concluídos no snapshot final: unitários 3.275/3.275, Security Rules locais 44/44, Chromium 209/209 em 11,2 min, PWA e rollback sintético PASS, lint com zero erros, verificação do diff PASS. A revisão independente confirmou ambos os P1 corrigidos. O Prettier global sinaliza 212 arquivos, incluindo divergências preexistentes.
 - O repositório possui Workers Builds conectado ao Worker estudo-organizado. O check passou em db308861 e falhou no commit de documentação 1e2a0b7c. Após o push da Release A, a publicação será acompanhada pelo check e pela versão servida publicamente.
+
+## Candidata 10.16 — agrupamento compatível
+
+A versão 10.15 de proteção Spark foi publicada pela main no commit 5d91d747, Workers Builds b7571c10-468c-4f60-842e-17a16ca1dffb. A candidata 10.16 parte desse commit e mantém o formato de documentos remoto. O agrupamento claim até quatro cabeças contíguas da mesma coleção e executa o CAS por entidade com recibos individuais. A revisão por ponteiro continua isolada no checkout principal.
+
+- Benchmarks concluidos em Chromium e Firebase Emulator (tempo de sync, BatchGet, commits): 128 blocos, 190,615 s / 2.366 / 407 na 10.15 e 165,512 s / 1.994 / 221 na candidata. 256 blocos, 454,047 s / 4.700 / 806 na 10.15 e 331,933 s / 3.960 / 436 na candidata. Escritas solicitadas iguais para o mesmo volume. Sem resíduos de A, com fila vazia e dois leitores convergentes. As rodadas coincidiram parcialmente com outras suítes.
+- Revisão independente sem P0/P1. Vitest direcionado 97/97 e Emulator 49/49, incluindo leitura interrompida antes do commit, perda de recibo após o commit, conflito parcial, isolamento da geração e idempotência. Rodada ampla anterior ao bump: 207 PASS, duas falhas de interface e 4/4 em reteste. A regressão Chromium de 209 casos da 10.16 está na sessão 87589, output/e2e-group-1016-full.log.
+- PASS: atualização offline 10.15 → 10.16, rollback sintético 10.16 → 10.17 com lógica 10.15, recuperação de quatro operações em voo pela 10.15, dry-run Wrangler e validação de versão. O rollback 10.17 é uma simulação.
+- Próxima ação: recolher os logs finais, atualizar os hashes do pacote e validar main antes de qualquer integração. Permanecem pendentes a homologação autenticada, o aparelho físico e as métricas oficiais.
+
+- Fechamento local da 10.16: 3.278/3.278 unitários e 49/49 no Emulator. A rodada Chromium principal teve 208/209. A falha navegou enquanto o boot ainda carregava a tela inicial. As duas suítes de interface passaram 18/18 após aguardar a primeira renderização, com as asserções originais. Lint sem erros, com 3.112 avisos; check de versão, diff e dry-run Wrangler passaram. A revisão independente da variante paralela não encontrou P0/P1.

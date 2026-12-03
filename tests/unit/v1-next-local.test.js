@@ -302,6 +302,29 @@ describe('v1-next local persistence', () => {
       .toEqual({ ...cached, planningCommit });
   });
 
+  it('claims four fresh heads atomically and rejects a selection with a missing head', async () => {
+    const idb = createDatabase();
+    const local = await importLocal();
+    const uid = 'uid_group';
+    const generationId = 'gen_group';
+    await local.commitLocalChange({ uid, generationId, nextState: academicState() });
+    await local.commitLocalChange({
+      uid, generationId, nextState: academicState({
+        eventos: Array.from({ length: 4 }, (_, index) => createEvento({ id: 'group_' + index })),
+      }),
+    });
+    const heads = (await local.getPendingOperations(uid, generationId))
+      .filter(row => row.collection === 'eventos');
+    expect(heads).toHaveLength(4);
+    const ids = heads.map(row => row.opId);
+    expect(await local.claimLocalOperationGroup({ uid, generationId }, [...ids.slice(0, 3), 'missing']))
+      .toEqual([]);
+    for (const id of ids) expect(idb.getRecord('v1_sync_outbox', id).status).toBe('pending');
+    const claimed = await local.claimLocalOperationGroup({ uid, generationId }, ids);
+    expect(claimed.map(row => row.opId)).toEqual(ids);
+    for (const id of ids) expect(idb.getRecord('v1_sync_outbox', id).status).toBe('in-flight');
+  });
+
   it('allocates opIds against the complete outbox across UIDs and generations', async () => {
     const idb = createDatabase();
     const local = await importLocal();

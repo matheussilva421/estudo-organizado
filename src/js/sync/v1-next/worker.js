@@ -3,6 +3,7 @@ import {
   applyPublishedPlanRevision,
   acquireV1WorkerLease,
   claimLocalOperation,
+  claimLocalOperationGroup,
   claimLocalOperationPair,
   clearActiveV1Context,
   completePlanPublish,
@@ -17,7 +18,7 @@ import {
   renewV1WorkerLease,
   setActiveV1Context,
 } from './local.js';
-import { applyRemoteOperation, applyRemoteOperationPair, fetchPlanRevision, subscribeGeneration } from './remote.js';
+import { applyRemoteOperation, applyRemoteOperationGroup, applyRemoteOperationPair, fetchPlanRevision, subscribeGeneration } from './remote.js';
 import {
   applyPlanRevisionToState,
   publishPlanRevision,
@@ -55,6 +56,7 @@ const CONFLICT_CODES = new Set([
 const DEFAULT_REMOTE_API = Object.freeze({
   applyRemoteOperation,
   applyRemoteOperationPair,
+  applyRemoteOperationGroup,
   fetchPlanRevision,
   subscribeGeneration,
 });
@@ -586,24 +588,41 @@ async function drainUnderLease(entry, leaseLost, heads) {
     return { ...summary, pending: heads.length };
   }
   const due = heads.filter(op => !(Date.parse(op.nextAttemptAt) > Date.now())).slice(0, BATCH_LIMIT);
-  let paired = null;
+  const completed = new Map();
+  let skipThrough = -1;
   for (const [index, candidate] of due.entries()) {
     if (!isActive(entry) || leaseLost()) break;
-    if (!paired && readRateLimit(entry)?.until > Date.now()) {
+    if (index <= skipThrough) continue;
+    const buffered = completed.get(candidate.opId);
+    if (!buffered && readRateLimit(entry)?.until > Date.now()) {
       stopReason = RATE_LIMITED;
       break;
     }
     const next = due[index + 1];
     const eligible = item => item?.status === 'pending' && item.attempts === 0 &&
       ['eventos', 'retaFinalBlocos'].includes(item.collection);
-    const canPair = !paired && typeof entry.remoteApi.applyRemoteOperationPair === 'function' &&
+    const canPair = !buffered && typeof entry.remoteApi.applyRemoteOperationPair === 'function' &&
       eligible(candidate) && eligible(next) && candidate.collection === next.collection &&
       candidate.entityKey !== next.entityKey;
-    const [operation, partner] = canPair
-      ? await claimLocalOperationPair(candidate, next.opId)
-      : [paired?.operation ?? await claimLocalOperation(candidate), null];
+    let group = [];
+    if (canPair && typeof entry.remoteApi.applyRemoteOperationGroup === 'function') {
+      const selection = [candidate, next];
+      for (const item of due.slice(index + 2, index + 4)) {
+        if (!eligible(item) || item.collection !== candidate.collection ||
+          selection.some(row => row.entityKey === item.entityKey)) break;
+        selection.push(item);
+      }
+      if (selection.length > 2) {
+        group = await claimLocalOperationGroup(candidate, selection.map(item => item.opId));
+      }
+    }
+    if (!group.length) {
+      group = canPair ? (await claimLocalOperationPair(candidate, next.opId)).filter(Boolean)
+        : [buffered?.operation ?? await claimLocalOperation(candidate)];
+    }
+    const [operation, ...partners] = group;
     if (!operation || !isActive(entry) || leaseLost()) continue;
-    if (!paired && readRateLimit(entry)?.until > Date.now()) {
+    if (!buffered && readRateLimit(entry)?.until > Date.now()) {
       stopReason = RATE_LIMITED;
       break;
     }
@@ -653,22 +672,29 @@ async function drainUnderLease(entry, leaseLost, heads) {
 
     let outcome;
     try {
-      if (paired) {
-        outcome = paired.outcome;
-        paired = null;
+      if (buffered) {
+        outcome = buffered.outcome;
+        completed.delete(candidate.opId);
       } else {
-        if (!partner) {
+        if (!partners.length) {
           outcome = await entry.remoteApi.applyRemoteOperation(operation);
         } else {
           try {
-            const [first, second] = await entry.remoteApi.applyRemoteOperationPair(operation, partner);
-            outcome = first;
-            paired = { operation: partner, outcome: second };
+            const outcomes = group.length > 2
+              ? await entry.remoteApi.applyRemoteOperationGroup(group)
+              : await entry.remoteApi.applyRemoteOperationPair(...group);
+            outcome = outcomes[0];
+            for (const [offset, partner] of partners.entries()) {
+              completed.set(partner.opId, { operation: partner, outcome: outcomes[offset + 1] });
+            }
           } catch (error) {
             if (!isActive(entry) || leaseLost()) return summary;
-            await retryOperation(partner, error?.code || 'V1_REMOTE_PAIR_FAILED');
+            skipThrough = index + partners.length;
+            for (const partner of partners) {
+              await retryOperation(partner, error?.code || 'V1_REMOTE_PAIR_FAILED');
+            }
             if (CONFLICT_CODES.has(error?.code)) {
-              throw Object.assign(new Error('O par será retomado individualmente.'), {
+              throw Object.assign(new Error('O grupo será retomado individualmente.'), {
                 code: 'V1_REMOTE_PAIR_FAILED', cause: error,
               });
             }

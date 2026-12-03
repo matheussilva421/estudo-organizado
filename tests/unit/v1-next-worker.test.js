@@ -63,6 +63,10 @@ async function loadWorker() {
       const items = await local.getPendingOperations(op.uid, op.generationId);
       return [op.opId, partnerId].map(id => ({ ...items.find(item => item.opId === id), status: 'in-flight' }));
     }),
+    claimLocalOperationGroup: vi.fn(async (_op, ids) => {
+      const items = await local.getPendingOperations(UID, GENERATION);
+      return ids.map(id => ({ ...items.find(item => item.opId === id), status: 'in-flight' }));
+    }),
     ackLocalOperation: vi.fn(async () => {}),
     completePlanPublish: vi.fn(async () => true),
     applyPublishedPlanRevision: vi.fn(async () => true),
@@ -79,6 +83,7 @@ async function loadWorker() {
   };
   remote = {
     applyRemoteOperationPair: undefined,
+    applyRemoteOperationGroup: undefined,
     fetchPlanRevision: vi.fn(),
     applyRemoteOperation: vi.fn(),
     subscribeGeneration: vi.fn((uid, generationId, handlers) => {
@@ -1243,6 +1248,42 @@ describe('V1 sync worker', () => {
     await worker.startV1Sync({ uid: UID, generationId: GENERATION });
     expect(queue.get()).toEqual([]);
     expect(local.getPendingOperations).toHaveBeenCalledTimes(3);
+  });
+
+  it('acknowledges a four-item group in queue order with individual receipts', async () => {
+    const items = Array.from({ length: 4 }, (_, index) => operation({
+      opId: 'group_' + index, entityId: 'event_' + index,
+      entityKey: 'evento:event_' + index, sequence: index + 1,
+    }));
+    persistentQueue(items);
+    remote.applyRemoteOperationPair = vi.fn();
+    remote.applyRemoteOperationGroup = vi.fn(async group => group.map(item => ({
+      acknowledged: true, receipt: receiptFor(item),
+    })));
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION, remoteApi: remote });
+    expect(remote.applyRemoteOperationGroup).toHaveBeenCalledOnce();
+    expect(remote.applyRemoteOperationPair).not.toHaveBeenCalled();
+    expect(local.ackLocalOperation.mock.calls.map(([id, receipt]) => [id, receipt.opId]))
+      .toEqual(items.map(({ opId }) => [opId, opId]));
+  });
+
+  it('retains all four grouped items and stops the drain when the group hits quota', async () => {
+    const items = Array.from({ length: 5 }, (_, index) => operation({
+      opId: 'group_' + index, entityId: 'event_' + index,
+      entityKey: 'evento:event_' + index, sequence: index + 1,
+    }));
+    const queue = persistentQueue(items);
+    remote.applyRemoteOperationPair = vi.fn();
+    remote.applyRemoteOperationGroup = vi.fn().mockRejectedValue(Object.assign(new Error('Quota'), {
+      code: 'V1_REMOTE_RATE_LIMITED',
+    }));
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION, remoteApi: remote });
+    expect(remote.applyRemoteOperationGroup).toHaveBeenCalledOnce();
+    expect(remote.applyRemoteOperationPair).not.toHaveBeenCalled();
+    expect(remote.applyRemoteOperation).not.toHaveBeenCalled();
+    expect(local.ackLocalOperation).not.toHaveBeenCalled();
+    expect(queue.get().map(row => row.status))
+      .toEqual(['retry', 'retry', 'retry', 'retry', 'pending']);
   });
 
   it('acknowledges two fresh event operations returned by one remote pair', async () => {

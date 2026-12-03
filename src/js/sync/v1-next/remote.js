@@ -605,23 +605,34 @@ async function resolveRemoteOutcome(config, normalized, outcome) {
 
 /** Commit two independent queue heads under one generation check. */
 export async function applyRemoteOperationPair(first, second) {
-  const operations = [normalizeOperation(first), normalizeOperation(second)];
-  const [left, right] = operations;
-  if (left.uid !== right.uid || left.generationId !== right.generationId ||
-    (left.entityType === right.entityType && left.entityId === right.entityId) ||
-    left.opId === right.opId) {
+  return applyRemoteOperationGroup([first, second]);
+}
+
+/** Preserve one CAS and receipt per entity while sharing the generation check. */
+export async function applyRemoteOperationGroup(candidates) {
+  if (!Array.isArray(candidates) || candidates.length < 2 || candidates.length > 4) {
+    fail('V1_REMOTE_INVALID_OPERATION', 'O grupo requer de duas a quatro operações.');
+  }
+  const operations = candidates.map(normalizeOperation);
+  const [first] = operations;
+  if (operations.some(operation => operation.uid !== first.uid ||
+    operation.generationId !== first.generationId) ||
+    new Set(operations.map(operation => recordKey(operation.entityType, operation.entityId))).size !== operations.length ||
+    new Set(operations.map(operation => operation.opId)).size !== operations.length) {
     fail('V1_REMOTE_INVALID_OPERATION', 'Operações agrupadas devem pertencer a entidades distintas da mesma geração.');
   }
   const config = requireConfig();
-  const outcomes = await runV1RemoteTransaction(left, async ({ transaction }) => {
-    const writes = [];
-    const outcomes = [];
-    for (const operation of operations) {
-      outcomes.push(await prepareRemoteOperation(transaction, config, operation,
-        (ref, data) => writes.push([ref, data])));
+  const outcomes = await runV1RemoteTransaction(first, async ({ transaction }) => {
+    const prepared = await Promise.all(operations.map(async operation => {
+      const writes = [];
+      const outcome = await prepareRemoteOperation(transaction, config, operation,
+        (ref, data) => writes.push([ref, data]));
+      return { outcome, writes };
+    }));
+    for (const { writes } of prepared) {
+      for (const [ref, data] of writes) transaction.set(ref, data);
     }
-    for (const [ref, data] of writes) transaction.set(ref, data);
-    return outcomes;
+    return prepared.map(item => item.outcome);
   });
   return Promise.all(operations.map((operation, index) =>
     resolveRemoteOutcome(config, operation, outcomes[index])));

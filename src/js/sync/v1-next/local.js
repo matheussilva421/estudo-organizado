@@ -1884,6 +1884,46 @@ export async function claimLocalOperationPair({ uid, generationId, opId }, partn
   });
 }
 
+/** Claim a contiguous selection of fresh heads together, or leave every item untouched. */
+export async function claimLocalOperationGroup({ uid, generationId }, opIds) {
+  validateScope(uid, generationId);
+  if (opIds.length < 3 || opIds.length > 4 || new Set(opIds).size !== opIds.length) return [];
+  return runTransaction([V1_SYNC_OUTBOX_STORE, V1_SYNC_CONFLICT_STORE], 'readwrite', (tx, control) => {
+    readQueueRows(tx, control, (operations, conflicts, outbox) => {
+      const scoped = row => row.uid === uid && row.generationId === generationId;
+      const ids = new Set(opIds);
+      const candidates = new Map(operations.filter(row => ids.has(row.opId) && scoped(row))
+        .map(row => [row.opId, row]));
+      const selected = opIds.map(opId => candidates.get(opId));
+      const now = Date.now();
+      if (selected.some(row => row?.status !== 'pending' || row.attempts !== 0 ||
+        Date.parse(row.nextAttemptAt) > now)) {
+        control.setResult([]);
+        return;
+      }
+      const byEntity = new Map(selected.map(row => [row.entityKey, row]));
+      if (byEntity.size !== selected.length || conflicts.some(row =>
+        scoped(row) && byEntity.has(row.entityKey) && row.status !== 'resolved')) {
+        control.setResult([]);
+        return;
+      }
+      const heads = new Map();
+      for (const row of operations) {
+        if (!byEntity.has(row.entityKey) || !scoped(row) || !isOutstanding(row)) continue;
+        const head = heads.get(row.entityKey);
+        if (!head || row.sequence < head.sequence) heads.set(row.entityKey, row);
+      }
+      if (selected.some(row => heads.get(row.entityKey) !== row)) {
+        control.setResult([]);
+        return;
+      }
+      const claimed = selected.map(row => ({ ...row, status: 'in-flight' }));
+      for (const row of claimed) outbox.put(row);
+      control.setResult(claimed);
+    });
+  });
+}
+
 /** Persist bounded retry metadata without changing the operation payload. */
 export async function markLocalOperationRetry(opId, {
   reason = null,

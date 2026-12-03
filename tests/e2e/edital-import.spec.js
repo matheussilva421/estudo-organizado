@@ -63,7 +63,7 @@ function withCompletedProgress() {
 
 async function startApp(page, state = createE2EState()) {
   await bootE2EApp(page, state);
-  await expect(page.locator('#topbar-title')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Abrir edital', exact: true })).toBeVisible();
   await page.evaluate(() => window.EstudoApp.navigate('editais'));
   await expect(page.locator('[data-action="open-edital-import"]').first()).toBeVisible();
 }
@@ -139,6 +139,7 @@ test.describe('Importação especializada de edital JSON', () => {
     expect(current.editais[0]).toMatchObject({ id: 'ed_1', arquivado: false });
     expect(current.editais[1]).toMatchObject({ nome: 'TRF Novo', arquivado: true });
     await flushSaveAndReload(page);
+    await expect(page.getByRole('button', { name: 'Abrir edital', exact: true })).toBeVisible();
     current = await readState(page);
     expect(current.editais.map(({ nome, arquivado }) => ({ nome, arquivado }))).toEqual([
       { nome: 'Concurso TRF', arquivado: false },
@@ -212,6 +213,7 @@ test.describe('Importação especializada de edital JSON', () => {
     expect(protectedSnapshot(current)).toEqual(protectedBefore);
 
     await flushSaveAndReload(page);
+    await expect(page.getByRole('button', { name: 'Abrir edital', exact: true })).toBeVisible();
     current = await readState(page);
     expect(protectedSnapshot(current)).toEqual(protectedBefore);
     expect(current.editais[0].disciplinas[0].assuntos[0]).toEqual(before.editais[0].disciplinas[0].assuntos[0]);

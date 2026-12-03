@@ -131,6 +131,7 @@ for (const theme of THEMES) {
       await page.waitForFunction(
         () => window.EstudoApp?.state?.planejamento?.tipo === "reta_final",
       );
+      await expect(page.getByRole("button", { name: "Abrir edital", exact: true })).toBeVisible();
       await page.evaluate(() => window.EstudoApp.navigate("ciclo"));
       await expect(
         page.locator('[data-action="rf-open-planner"]'),

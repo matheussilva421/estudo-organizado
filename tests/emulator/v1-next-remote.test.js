@@ -24,6 +24,8 @@ import {
 import { encodeDocId, encodeRecordData } from '../../src/js/sync/v1-next/contracts.js';
 import {
   applyRemoteOperation,
+  applyRemoteOperationGroup,
+  applyRemoteOperationPair,
   fetchGenerationRecords,
   subscribeGeneration,
   wireFirestores,
@@ -652,4 +654,101 @@ describe('V1 remote baseline and listeners', () => {
     expect(errors[0]).toMatchObject({ code: 'V1_REMOTE_INVALID_RECORD' });
     expect(deltas).toHaveLength(1);
   });
+});
+
+describe('Compatible CAS groups using the production protocol', () => {
+  const four = (prefix, baseRevision = 0, action = 'upsert') =>
+    Array.from({ length: 4 }, (_, i) => operation({
+      opId: prefix + '_' + i, baseRevision, action, item: eventItem('e' + i),
+    }));
+  const wirePrototype = counters => wireFirestores({
+    db: ownerDb, auth: { currentUser: { uid: UID } }, firestore: makeSdk(counters),
+  });
+
+  it('commits four independent heads with fewer verified reads, then replays their original receipts', async () => {
+    const pairs = { reads: 0, writes: 0 };
+    wire(ownerDb, pairs);
+    const split = four('paired');
+    await applyRemoteOperationPair(...split.slice(0, 2));
+    await applyRemoteOperationPair(...split.slice(2));
+    await env.clearFirestore();
+    await activate();
+
+    const group = { reads: 0, writes: 0 };
+    wirePrototype(group);
+    const fresh = four('group');
+    const result = await applyRemoteOperationGroup(fresh);
+    expect(result.map(item => item.acknowledged)).toEqual([true, true, true, true]);
+    expect(group).toEqual({ reads: 14, writes: 8 });
+    expect(pairs).toEqual({ reads: 16, writes: 8 });
+    console.info(JSON.stringify({ pairs: { ...pairs, transactions: 2 }, group: { ...group, transactions: 1 } }));
+
+    const replay = await applyRemoteOperationGroup(fresh);
+    expect(replay.map(item => item.receipt.updatedAt.toMillis()))
+      .toEqual(result.map(item => item.receipt.updatedAt.toMillis()));
+    expect(group.writes).toBe(8);
+    expect(await operationCount()).toBe(4);
+  });
+
+  it('retains one stale update as a conflict while confirming the independent deletes', async () => {
+    wirePrototype({ reads: 0, writes: 0 });
+    await applyRemoteOperationGroup(four('initial'));
+    const deletes = four('delete', 1, 'delete');
+    const stale = operation({ opId: 'stale', baseRevision: 0, item: eventItem('e0') });
+    const outcomes = await applyRemoteOperationGroup([stale, ...deletes.slice(1)]);
+    expect(outcomes[0]).toMatchObject({ acknowledged: false, conflict: { code: 'revision' } });
+    expect(outcomes.slice(1).map(item => item.receipt.deleted)).toEqual([true, true, true]);
+    expect(await operationCount()).toBe(7);
+  });
+
+  it('cannot publish fresh heads after the generation moves', async () => {
+    wirePrototype({ reads: 0, writes: 0 });
+    await activate({ generationId: 'g2' });
+    await expect(applyRemoteOperationGroup(four('old'))).rejects
+      .toMatchObject({ code: 'V1_REMOTE_GENERATION_INVALID' });
+    expect(await operationCount()).toBe(0);
+  });
+
+  it('writes no entity or receipt when a read inside the group fails before commit', async () => {
+    const counters = { reads: 0, writes: 0 };
+    const sdk = makeSdk(counters);
+    const originalRun = sdk.runTransaction;
+    sdk.runTransaction = (db, callback) => originalRun(db, transaction => callback({
+      ...transaction,
+      get: ref => ref.path.endsWith('/operations/broken_2')
+        ? Promise.reject(Object.assign(new Error('Synthetic unavailable read'), { code: 'unavailable' }))
+        : transaction.get(ref),
+    }));
+    wireFirestores({ db: ownerDb, auth: { currentUser: { uid: UID } }, firestore: sdk });
+
+    await expect(applyRemoteOperationGroup(four('broken'))).rejects
+      .toMatchObject({ code: 'V1_REMOTE_UNAVAILABLE' });
+    expect(counters.writes).toBe(0);
+    expect(await operationCount()).toBe(0);
+    expect((await getDocs(collection(ownerDb, ROOT, 'eventos'))).size).toBe(0);
+  });
+});
+
+it('recovers all four committed operations when one receipt read loses its response', async () => {
+  const counters = { reads: 0, writes: 0 };
+  const sdk = makeSdk(counters);
+  const originalGet = sdk.getDoc;
+  let drop = true;
+  sdk.getDoc = async ref => {
+    if (drop && ref.path.endsWith('/operations/lost_0')) {
+      drop = false;
+      throw Object.assign(new Error('Synthetic lost response'), { code: 'unavailable' });
+    }
+    return originalGet(ref);
+  };
+  wireFirestores({ db: ownerDb, auth: { currentUser: { uid: UID } }, firestore: sdk });
+  const operations = Array.from({ length: 4 }, (_, i) => operation({
+    opId: 'lost_' + i, item: eventItem('lost' + i),
+  }));
+  await expect(applyRemoteOperationGroup(operations)).rejects.toMatchObject({ code: 'V1_REMOTE_UNAVAILABLE' });
+  expect(await operationCount()).toBe(4);
+  const outcomes = await applyRemoteOperationGroup(operations);
+  expect(outcomes.map(outcome => outcome.receipt.opId)).toEqual(operations.map(op => op.opId));
+  expect(counters.writes).toBe(8);
+  expect(await operationCount()).toBe(4);
 });
