@@ -254,6 +254,25 @@ describe('V1 next first access bootstrap', () => {
     await expect(bootstrap.revalidateV1Generation({ uid, online: true, remoteApi })).resolves.toMatchObject({ status: 'ready' });
   });
 
+  it('keeps the verified pointer active when Firestore limits revalidation', async () => {
+    createDatabase();
+    const { local, bootstrap } = await importModules();
+    const uid = 'uid_limited';
+    const remoteApi = fakeRemote(remoteBaseline(academicState('Quota')));
+    await bootstrap.bootstrapV1Generation({ uid, online: true, remoteApi });
+    remoteApi.getCurrentGeneration.mockRejectedValueOnce(Object.assign(new Error(), {
+      code: 'V1_REMOTE_RATE_LIMITED',
+      cause: { headers: new Headers({ 'Retry-After': 'Wed, 21 Oct 2037 07:28:00 GMT' }) },
+    }));
+
+    await expect(bootstrap.revalidateV1Generation({ uid, online: true, remoteApi })).resolves.toEqual({
+      status: 'requires-network', reason: 'V1_REMOTE_RATE_LIMITED',
+      retryAt: Date.UTC(2037, 9, 21, 7, 28),
+    });
+    expect((await local.readV1GenerationPointer(uid)).status).toBe('ready');
+    expect(local.getActiveV1Context()).toMatchObject({ uid });
+  });
+
   it('opens a verified UID generation from cache without touching the network', async () => {
     createDatabase();
     const { local, bootstrap } = await importModules();
@@ -501,7 +520,7 @@ describe('V1 next first access bootstrap', () => {
     expect(cached).toMatchObject({ status: 'ready', source: 'cache' });
     expect(remote.getCurrentGeneration).not.toHaveBeenCalled();
     await expect(cached.backgroundValidation).resolves.toMatchObject({ status: 'ready' });
-    expect(remote.getCurrentGeneration).toHaveBeenCalledWith('uid_background');
+    expect(remote.getCurrentGeneration).toHaveBeenCalledWith('uid_background', 'gen_a');
     expect(onBackgroundResult).toHaveBeenCalledWith({ status: 'ready', generationId: 'gen_a' });
   });
 

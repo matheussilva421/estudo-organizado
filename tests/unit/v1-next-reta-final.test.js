@@ -23,6 +23,20 @@ const state = createBaseState({
 });
 afterEach(clearActiveV1Context);
 
+it('retains a cycle edit committed after a removal revision', async () => {
+  const { applyPlanRevisionToState } = await modules['../../src/js/sync/v1-next/reta-final.js']();
+  const cycle = { ativo: true, tipo: 'ciclo', materiasPorDia: 1, retaFinal: { blocos: [] } };
+  const edited = { ...state, planejamento: { ...cycle, materiasPorDia: 2 }, planejamentoArquivado: plan };
+  const revision = { removed: true, blocks: [], metadata: { plan: cycle, planejamentoArquivado: null } };
+  const pointerCommit = { seconds: 100, nanoseconds: 1 };
+  expect(applyPlanRevisionToState(edited, revision, {
+    pointerCommit, planningCommit: { seconds: 100, nanoseconds: 2 },
+  })).toMatchObject({ planejamento: edited.planejamento, planejamentoArquivado: null });
+  expect(applyPlanRevisionToState(edited, revision, {
+    pointerCommit, planningCommit: { seconds: 100, nanoseconds: 0 },
+  }).planejamento).toEqual(cycle);
+});
+
 it('resolves 140 blocks, removal and notes only from complete validated batches', async () => {
   const load = modules['../../src/js/sync/v1-next/reta-final.js'];
   expect(load).toBeTypeOf('function');

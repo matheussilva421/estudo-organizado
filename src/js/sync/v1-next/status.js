@@ -1,3 +1,5 @@
+import { RATE_LIMITED } from './rate-limit.js';
+
 const STATUS_LABELS = Object.freeze({
   sincronizado: 'Sincronizado',
   sincronizando: 'Sincronizando',
@@ -20,6 +22,7 @@ let bridgeInstalled = false;
 let refreshInFlight = null;
 let queueState = { pending: 0, retry: 0, conflicts: 0, inFlight: false };
 let workerBusy = false;
+let rateLimited = false;
 let statusVersion = 0;
 let activeScope = null;
 
@@ -158,6 +161,7 @@ export function deriveV1SyncStatus({
   remoteAck = null,
   persistentError: inputError = null,
   error = null,
+  rateLimited = false,
 } = {}) {
   const queue = normalizeOutbox(outbox);
   const connectivity = normalizeNetwork(network);
@@ -187,6 +191,14 @@ export function deriveV1SyncStatus({
       'atencao-necessaria',
       `${conflictCount} ${noun} ${verb} de revisão; os demais seguem normalmente. As alterações locais estão preservadas.`,
       details
+    );
+  }
+
+  if (rateLimited) {
+    return statusResult(
+      'salvo-neste-dispositivo',
+      'A sincronização está temporariamente limitada. As alterações estão salvas neste dispositivo e serão sincronizadas automaticamente.',
+      { ...details, acknowledged: false },
     );
   }
 
@@ -300,6 +312,8 @@ function onPrimarySyncStatus(event) {
     activeScope !== `${detail.uid}\u0000${detail.generationId}`) return;
   statusVersion += 1;
   const status = detail.status;
+  if (status === 'backoff' && detail.reason === RATE_LIMITED) rateLimited = true;
+  else if (['syncing', 'synced', 'blocked', 'error', 'degraded', 'auth-required'].includes(status)) rateLimited = false;
   if (status === 'synced' && positiveInteger(detail.acked) > 0) {
     remoteAckState = { acknowledged: true, at: new Date().toISOString() };
     authMissing = false;
@@ -310,7 +324,7 @@ function onPrimarySyncStatus(event) {
     persistentError = detail.reason || 'remote-error';
   }
   if (status === 'synced') persistentError = null;
-  workerBusy = ['queued', 'syncing', 'backoff'].includes(status);
+  workerBusy = !rateLimited && ['queued', 'syncing', 'backoff'].includes(status);
   // Event counters are partial hints. Only a durable read can clear known work.
   if (detail.pending != null) {
     queueState.pending = Math.max(queueState.pending + queueState.retry, positiveInteger(detail.pending));
@@ -329,6 +343,7 @@ function onPrimarySyncStatus(event) {
     auth: !authMissing,
     conflicts: queueState.conflicts,
     remoteAck: remoteAckState,
+    rateLimited,
   });
   publishStatus(eventStatus);
   void refreshV1SyncStatus();
@@ -353,6 +368,7 @@ function publishRuntimeStatus() {
     conflicts: queueState.conflicts,
     remoteAck: remoteAckState,
     persistentError,
+    rateLimited,
   }));
 }
 
@@ -375,6 +391,7 @@ export async function initializeV1SyncStatus({ uid, generationId, authFailure } 
     remoteAckState = { acknowledged: false, at: null };
     persistentError = null;
     workerBusy = false;
+    rateLimited = false;
   }
   authMissing = !uid || Boolean(authFailure);
   statusVersion += 1;
@@ -435,6 +452,7 @@ export async function refreshV1SyncStatus() {
         conflicts,
         remoteAck: remoteAckState,
         persistentError,
+        rateLimited,
       });
       publishStatus(status);
       return status;

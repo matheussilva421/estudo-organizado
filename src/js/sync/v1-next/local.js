@@ -485,10 +485,10 @@ export function prepareLocalCommit({
   const deletedOperationIds = [];
   const deletedEntityMetaKeys = [];
   const conflicts = [];
-  let sequence = Math.max(
-    Number.isSafeInteger(syncMeta?.nextSequence) ? syncMeta.nextSequence - 1 : 0,
-    ...pending.map((operation) => Number(operation.sequence) || 0),
-  );
+  let sequence = Number.isSafeInteger(syncMeta?.nextSequence) ? syncMeta.nextSequence - 1 : 0;
+  for (const operation of pending) {
+    sequence = Math.max(sequence, Number(operation.sequence) || 0);
+  }
 
   const ordered = [...changes.entries()].sort(([left], [right]) =>
     left.localeCompare(right));
@@ -545,6 +545,16 @@ export function prepareLocalCommit({
     const tail = tailByEntity.get(entityKey);
     const candidate = tail?.status === 'pending' ? tail : null;
     const baseRevision = candidate?.baseRevision ?? tail?.revision ?? meta?.baseRevision ?? 0;
+    // Only discard an unsent edit when the current remote evidence confirms its base.
+    if (candidate?.entityType === 'evento' && candidate.action === 'upsert' &&
+      candidate.attempts === 0 && change.action === 'upsert' &&
+      meta?.pendingOpId === candidate.opId && meta.lastRemoteRecord?.revision === baseRevision &&
+      meta.lastRemoteRecord.deleted === false &&
+      meta.lastRemoteRecord.data === encodeRecordData(change.next)) {
+      deletedOperationIds.push(candidate.opId);
+      entityMetaUpdates.set(meta.key, { ...meta, revision: baseRevision, pendingOpId: null, updatedAt: now });
+      continue;
+    }
     let operation = candidate ? clone(candidate) : null;
     if (change.action === 'delete' && baseRevision === 0) {
       if (operation) {
@@ -722,6 +732,7 @@ export function prepareLocalCommit({
       uid,
       generationId,
       nextSequence: sequence + 1,
+      ...(syncMeta?.publishedPlan ? { publishedPlan: clone(syncMeta.publishedPlan) } : {}),
       updatedAt: now,
     },
   };
@@ -925,19 +936,31 @@ function runTransaction(storeNames, mode, work) {
   }));
 }
 
-export async function readLocalGeneration(uid, generationId) {
+export async function readLocalGeneration(uid, generationId, { includePlanningCommit = false } = {}) {
   const key = scopeKey(uid, generationId);
-  const record = await runTransaction([V1_LOCAL_STATE_STORE], 'readonly', (transaction, control) => {
+  const stores = [V1_LOCAL_STATE_STORE];
+  if (includePlanningCommit) stores.push(V1_ENTITY_META_STORE);
+  const snapshot = await runTransaction(stores, 'readonly', (transaction, control) => {
+    const result = { record: null, planningCommit: null };
+    control.setResult(result);
     const request = transaction.objectStore(V1_LOCAL_STATE_STORE).get(key);
-    request.onsuccess = () => control.setResult(request.result || null);
+    request.onsuccess = () => { result.record = request.result || null; };
     request.onerror = () => control.abort(request.error);
+    if (includePlanningCommit) {
+      const meta = transaction.objectStore(V1_ENTITY_META_STORE)
+        .get(entityMetaKey(uid, generationId, 'meta:planejamento'));
+      meta.onsuccess = () => { result.planningCommit = meta.result?.lastRemoteRecord?.updatedAt ?? null; };
+      meta.onerror = () => control.abort(meta.error);
+    }
   });
+  const { record, planningCommit } = snapshot;
   if (!record) return null;
   if (record.key !== key || record.uid !== uid || record.generationId !== generationId ||
     !record.state || typeof record.state !== 'object') {
     failClosed('state record');
   }
-  return { state: clone(record.state), verified: record.verified === true };
+  return { state: clone(record.state), verified: record.verified === true,
+    ...(includePlanningCommit ? { planningCommit } : {}) };
 }
 
 export async function readV1GenerationPointer(uid) {
@@ -980,6 +1003,7 @@ export async function installRemoteBaseline({
   state,
   manifest,
   entityMeta = [],
+  publishedPlan = null,
   now = new Date().toISOString(),
   verifyManifestBaseline = true,
 }) {
@@ -1047,6 +1071,7 @@ export async function installRemoteBaseline({
             generationId,
             nextSequence: Number.isSafeInteger(reads.syncMeta?.nextSequence) ?
               reads.syncMeta.nextSequence : 1,
+            ...(publishedPlan ? { publishedPlan: clone(publishedPlan) } : {}),
             updatedAt: now,
           });
           for (const item of Array.isArray(entityMeta) ? entityMeta : []) {
@@ -1077,7 +1102,7 @@ export async function installRemoteBaseline({
                 opDigest: item.opDigest,
                 deleted: false,
                 data: item.dataText,
-                updatedAt: now,
+                updatedAt: item.committedAt ?? now,
               },
               lastRecord: clone(item.record),
               updatedAt: now,
@@ -1159,19 +1184,22 @@ export async function applyPublishedPlanRevision({
   generationId,
   state: publishedState,
   expectedState = null,
+  publishedPlan = null,
   now = new Date().toISOString(),
 } = {}) {
   validateScope(uid, generationId);
   if (!publishedState || typeof publishedState !== 'object') failClosed('published plan state');
   const stateKey = scopeKey(uid, generationId);
   const versionKey = pointerKey(uid);
-  return runTransaction([V1_LOCAL_STATE_STORE], 'readwrite', (transaction, control) => {
+  return runTransaction([V1_LOCAL_STATE_STORE, V1_SYNC_OUTBOX_STORE, V1_SYNC_META_STORE], 'readwrite', (transaction, control) => {
     const store = transaction.objectStore(V1_LOCAL_STATE_STORE);
     const stateRequest = store.get(stateKey);
     const pointerRequest = store.get(versionKey);
+    const queueRequest = transaction.objectStore(V1_SYNC_OUTBOX_STORE).getAll();
     const reads = {};
     const stage = () => {
-      if (!Object.hasOwn(reads, 'state') || !Object.hasOwn(reads, 'pointer')) return;
+      if (!Object.hasOwn(reads, 'state') || !Object.hasOwn(reads, 'pointer') || !reads.queue ||
+        (publishedPlan && !reads.syncMeta)) return;
       try {
         const current = reads.state;
         const pointer = readPointerRecord(reads.pointer, uid);
@@ -1185,6 +1213,17 @@ export async function applyPublishedPlanRevision({
             control.setResult(false);
             return;
           }
+        }
+        if (hasPendingPlanChange(reads.queue, { uid, generationId })) {
+          control.setResult(false);
+          return;
+        }
+        if (publishedPlan) {
+          if (reads.syncMeta.publishedPlan?.revision > publishedPlan.revision) {
+            control.setResult(false);
+            return;
+          }
+          transaction.objectStore(V1_SYNC_META_STORE).put({ ...reads.syncMeta, publishedPlan });
         }
         store.put({
           ...current,
@@ -1202,13 +1241,74 @@ export async function applyPublishedPlanRevision({
     stateRequest.onerror = () => control.abort(stateRequest.error);
     pointerRequest.onsuccess = () => { reads.pointer = pointerRequest.result; stage(); };
     pointerRequest.onerror = () => control.abort(pointerRequest.error);
+    queueRequest.onsuccess = () => { reads.queue = queueRequest.result; stage(); };
+    queueRequest.onerror = () => control.abort(queueRequest.error);
+    if (publishedPlan) {
+      const meta = transaction.objectStore(V1_SYNC_META_STORE);
+      const request = meta.get(stateKey);
+      request.onerror = () => control.abort(request.error);
+      request.onsuccess = () => {
+        reads.syncMeta = request.result || { key: stateKey, uid, generationId, nextSequence: 1 };
+        stage();
+      };
+    }
+  });
+}
+
+function isPlanRecord(record) {
+  return record.collection === 'retaFinalBlocos' || (record.entityType === 'meta' &&
+    ['planejamento', 'planejamentoArquivado'].includes(record.entityId));
+}
+
+export function hasPendingPlanChange(operations, { uid, generationId }) {
+  return operations.some(operation => operation.uid === uid && operation.generationId === generationId &&
+    (isOutstanding(operation) || operation.status === 'conflict') &&
+    (operation.kind === 'reta-final-publish' || isPlanRecord(operation)));
+}
+
+export async function readPublishedPlan({ uid, generationId }) {
+  validateScope(uid, generationId);
+  return runTransaction([V1_SYNC_META_STORE], 'readonly', (transaction, control) => {
+    const request = transaction.objectStore(V1_SYNC_META_STORE).get(scopeKey(uid, generationId));
+    request.onerror = () => control.abort(request.error);
+    request.onsuccess = () => control.setResult(request.result?.publishedPlan ?? null);
+  });
+}
+
+// The caller writes the publication and the prepared state in one transaction.
+export function queuePlanPublication(prepared, { uid, generationId }, publication, now) {
+  prepared.operations = prepared.operations.filter(operation => !isPlanRecord(operation));
+  prepared.entityMeta = prepared.entityMeta.filter(record => !isPlanRecord(record));
+  const dataText = JSON.stringify(publication);
+  const sequence = prepared.syncMeta.nextSequence;
+  prepared.syncMeta.nextSequence = sequence + 1;
+  prepared.operations.push({
+    opId: publication.opId,
+    uid: uid,
+    generationId: generationId,
+    entityKey: 'meta:retaFinalRevision',
+    entityType: 'meta',
+    entityId: 'retaFinalRevision',
+    collection: 'meta',
+    path: ['retaFinalRevision'],
+    baseRevision: 0,
+    revision: 1,
+    action: 'upsert',
+    data: publication,
+    dataText,
+    opDigest: sha256Utf8(dataText),
+    status: 'pending',
+    kind: 'reta-final-publish',
+    sequence,
+    createdAt: now,
+    updatedAt: now,
   });
 }
 
 /** Mark a logical plan publication as acknowledged without a fake entity receipt. */
 export async function completePlanPublish(opId, result = {}, now = new Date().toISOString()) {
   if (typeof opId !== 'string' || !TOKEN.test(opId)) failClosed('operation ID');
-  return runTransaction([V1_SYNC_OUTBOX_STORE], 'readwrite', (transaction, control) => {
+  return runTransaction([V1_SYNC_OUTBOX_STORE, V1_SYNC_META_STORE], 'readwrite', (transaction, control) => {
     const store = transaction.objectStore(V1_SYNC_OUTBOX_STORE);
     const request = store.get(opId);
     request.onerror = () => control.abort(request.error);
@@ -1227,6 +1327,19 @@ export async function completePlanPublish(opId, result = {}, now = new Date().to
         ackedAt: acked ? operation.ackedAt : now,
         updatedAt: now,
       });
+      if (result.status === 'published' && result.planId && Number.isSafeInteger(result.revision)) {
+        const meta = transaction.objectStore(V1_SYNC_META_STORE);
+        const { uid, generationId } = operation;
+        const key = scopeKey(uid, generationId);
+        const read = meta.get(key);
+        read.onerror = () => control.abort(read.error);
+        read.onsuccess = () => {
+          const record = read.result || { key, uid, generationId, nextSequence: 1 };
+          if ((record.publishedPlan?.revision ?? 0) > result.revision) return;
+          meta.put({ ...record, publishedPlan: { planId: result.planId, revision: result.revision,
+            removed: result.removed === true } });
+        };
+      }
       control.setResult(true);
     };
   });
@@ -1685,7 +1798,7 @@ export async function cacheLocalGenerationState({
 }
 
 // Read conflict barriers and FIFO heads in the same transaction as the claim.
-function readQueueHeads(transaction, control, uid, generationId, ready) {
+function readQueueRows(transaction, control, ready) {
   const outbox = transaction.objectStore(V1_SYNC_OUTBOX_STORE);
   const ops = outbox.getAll();
   const conflicts = transaction.objectStore(V1_SYNC_CONFLICT_STORE).getAll();
@@ -1693,17 +1806,7 @@ function readQueueHeads(transaction, control, uid, generationId, ready) {
   const finish = () => {
     remaining -= 1;
     if (remaining > 0) return;
-    const scoped = row => row.uid === uid && row.generationId === generationId;
-    const seen = new Set(conflicts.result.filter(row => scoped(row) && row.status !== 'resolved')
-      .map(row => row.entityKey));
-    const heads = ops.result.filter(row => scoped(row) && isOutstanding(row))
-      .sort((left, right) => left.sequence - right.sequence)
-      .filter(row => {
-        if (seen.has(row.entityKey)) return false;
-        seen.add(row.entityKey);
-        return true;
-      });
-    ready(heads, outbox);
+    ready(ops.result, conflicts.result, outbox);
   };
   ops.onsuccess = conflicts.onsuccess = finish;
   ops.onerror = () => control.abort(ops.error);
@@ -1713,22 +1816,70 @@ function readQueueHeads(transaction, control, uid, generationId, ready) {
 export async function getPendingOperations(uid, generationId) {
   validateScope(uid, generationId);
   return runTransaction([V1_SYNC_OUTBOX_STORE, V1_SYNC_CONFLICT_STORE], 'readonly', (tx, control) => {
-    readQueueHeads(tx, control, uid, generationId, heads => control.setResult(heads));
+    readQueueRows(tx, control, (operations, conflicts) => {
+      const scoped = row => row.uid === uid && row.generationId === generationId;
+      const blocked = new Set(conflicts.filter(row => scoped(row) && row.status !== 'resolved')
+        .map(row => row.entityKey));
+      const byEntity = new Map();
+      for (const [order, row] of operations.entries()) {
+        if (!scoped(row) || !isOutstanding(row) || blocked.has(row.entityKey)) continue;
+        const head = byEntity.get(row.entityKey);
+        if (!head || row.sequence < head.operation.sequence) {
+          byEntity.set(row.entityKey, { operation: row, order });
+        }
+      }
+      const heads = [...byEntity.values()]
+        .sort((left, right) => left.operation.sequence - right.operation.sequence || left.order - right.order)
+        .map(({ operation }) => operation);
+      control.setResult(heads);
+    });
   });
 }
 
-export async function claimLocalOperation({ uid, generationId, opId }) {
+export async function claimLocalOperation(candidate) {
+  const [first] = await claimLocalOperationPair(candidate);
+  return first;
+}
+
+export async function claimLocalOperationPair({ uid, generationId, opId }, partnerId = null) {
   validateScope(uid, generationId);
   return runTransaction([V1_SYNC_OUTBOX_STORE, V1_SYNC_CONFLICT_STORE], 'readwrite', (tx, control) => {
-    readQueueHeads(tx, control, uid, generationId, (heads, outbox) => {
-      const head = heads.find(row => row.opId === opId);
-      if (!head || Date.parse(head.nextAttemptAt) > Date.now()) {
-        control.setResult(null);
+    readQueueRows(tx, control, (operations, conflicts, outbox) => {
+      const scoped = row => row.uid === uid && row.generationId === generationId;
+      const firstCandidate = operations.find(row => row.opId === opId);
+      const secondCandidate = partnerId && firstCandidate?.status === 'pending' &&
+        firstCandidate.attempts === 0
+        ? operations.find(row => row.opId === partnerId) : null;
+      const now = Date.now();
+      const claimable = target => target && scoped(target) && isOutstanding(target) &&
+        !(Date.parse(target.nextAttemptAt) > now) && !conflicts.some(row =>
+          scoped(row) && row.entityKey === target.entityKey && row.status !== 'resolved');
+      if (!claimable(firstCandidate)) {
+        control.setResult([null, null]);
         return;
       }
-      const operation = { ...head, status: 'in-flight' };
-      outbox.put(operation);
-      control.setResult(operation);
+      const firstKey = firstCandidate.entityKey;
+      const partner = secondCandidate?.entityKey !== firstKey && claimable(secondCandidate)
+        ? secondCandidate : null;
+      let firstHead = null;
+      let secondHead = null;
+      for (const row of operations) {
+        if (row.entityKey === firstKey && scoped(row) && isOutstanding(row) &&
+          (!firstHead || row.sequence < firstHead.sequence)) firstHead = row;
+        if (partner && row.entityKey === partner.entityKey && scoped(row) && isOutstanding(row) &&
+          (!secondHead || row.sequence < secondHead.sequence)) secondHead = row;
+      }
+      const first = firstHead === firstCandidate ? firstCandidate : null;
+      const second = first && secondHead === partner ? partner : null;
+      const claimed = [
+        first ? { ...first, status: 'in-flight' } : null,
+        second?.status === 'pending' && second.attempts === 0 &&
+          second.entityKey !== first.entityKey ? { ...second, status: 'in-flight' } : null,
+      ];
+      for (const operation of claimed) {
+        if (operation) outbox.put(operation);
+      }
+      control.setResult(claimed);
     });
   });
 }

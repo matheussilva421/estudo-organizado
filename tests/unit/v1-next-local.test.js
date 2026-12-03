@@ -287,6 +287,21 @@ describe('v1-next local persistence', () => {
     });
   });
 
+  it('reads the last remote planning commit alongside the cached state when requested', async () => {
+    const idb = createDatabase();
+    const local = await importLocal();
+    const uid = 'uid_planning_commit';
+    const generationId = 'gen_planning_commit';
+    await local.commitLocalChange({ uid, generationId, nextState: academicState() });
+    const planningCommit = { seconds: 1800000000, nanoseconds: 1 };
+    idb.setRecord('v1_entity_meta', local.v1EntityMetaKey(uid, generationId, 'meta:planejamento'), {
+      lastRemoteRecord: { updatedAt: planningCommit },
+    });
+    const cached = await local.readLocalGeneration(uid, generationId);
+    expect(await local.readLocalGeneration(uid, generationId, { includePlanningCommit: true }))
+      .toEqual({ ...cached, planningCommit });
+  });
+
   it('allocates opIds against the complete outbox across UIDs and generations', async () => {
     const idb = createDatabase();
     const local = await importLocal();

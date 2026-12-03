@@ -34,6 +34,16 @@ describe('deriveV1SyncStatus()', () => {
     expect(result.ariaLive).toBe('polite');
   });
 
+  it('shows a quota pause as saved locally without claiming active sync', () => {
+    const result = deriveV1SyncStatus({
+      outbox: { retry: 2, inFlight: false },
+      remoteAck: { acknowledged: true },
+      rateLimited: true,
+    });
+    expect(result).toMatchObject({ state: 'salvo-neste-dispositivo', pendingCount: 2 });
+    expect(result.message).toContain('temporariamente limitada');
+  });
+
   it('requires remote acknowledgement before reporting synchronized', () => {
     expect(
       deriveV1SyncStatus({
@@ -186,6 +196,24 @@ describe('V1 status bridge recovery', () => {
     emit({ status: 'synced', acked: 1, pending: 0, conflicts: 0 });
     await status.refreshV1SyncStatus();
     expect(status.getV1SyncStatusSnapshot().state).toBe('sincronizado');
+  });
+
+  it('keeps the quota message across a durable refresh and clears it on recovery', async () => {
+    localStatus = { pending: 1, retry: 1, acked: 1, conflicts: 0 };
+    operations = [{ status: 'retry', attempts: 2, lastError: 'V1_REMOTE_RATE_LIMITED' }];
+    emit({ status: 'backoff', reason: 'V1_REMOTE_RATE_LIMITED', pending: 2 });
+    await status.refreshV1SyncStatus();
+    expect(status.getV1SyncStatusSnapshot()).toMatchObject({
+      state: 'salvo-neste-dispositivo', pendingCount: 2, acknowledged: false,
+    });
+
+    localStatus = { pending: 0, retry: 0, acked: 3, conflicts: 0 };
+    operations = [];
+    emit({ status: 'synced', acked: 2, pending: 0 });
+    await status.refreshV1SyncStatus();
+    expect(status.getV1SyncStatusSnapshot()).toMatchObject({
+      state: 'sincronizado', pendingCount: 0, acknowledged: true,
+    });
   });
 
   it('updates missing and restored authentication from the application Auth callback', async () => {

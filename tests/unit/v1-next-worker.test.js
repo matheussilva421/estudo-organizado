@@ -59,6 +59,10 @@ async function loadWorker() {
     getPendingOperations: vi.fn(async () => []),
     isRemoteRecordCurrent: vi.fn(async () => false),
     claimLocalOperation: vi.fn(async op => ({ ...op, status: 'in-flight' })),
+    claimLocalOperationPair: vi.fn(async (op, partnerId) => {
+      const items = await local.getPendingOperations(op.uid, op.generationId);
+      return [op.opId, partnerId].map(id => ({ ...items.find(item => item.opId === id), status: 'in-flight' }));
+    }),
     ackLocalOperation: vi.fn(async () => {}),
     completePlanPublish: vi.fn(async () => true),
     applyPublishedPlanRevision: vi.fn(async () => true),
@@ -74,6 +78,7 @@ async function loadWorker() {
     })),
   };
   remote = {
+    applyRemoteOperationPair: undefined,
     fetchPlanRevision: vi.fn(),
     applyRemoteOperation: vi.fn(),
     subscribeGeneration: vi.fn((uid, generationId, handlers) => {
@@ -91,7 +96,7 @@ async function loadWorker() {
     applyPlanRevisionToState: vi.fn((state) => state),
     resolveVisiblePlanRevision: vi.fn(),
   };
-  store = { setState: vi.fn(), noteV1ChangeBaseline: vi.fn(), state: {} };
+  store = { setState: vi.fn(), noteV1ChangeBaseline: vi.fn(), state: {}, saveTimeout: null };
 
   vi.doMock('../../src/js/sync/v1-next/local.js', () => local);
   vi.doMock('../../src/js/sync/v1-next/remote.js', () => remote);
@@ -142,6 +147,7 @@ function persistentQueue(initial = []) {
 
 afterEach(() => {
   worker?.stopV1Sync();
+  localStorage.clear();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -287,11 +293,26 @@ describe('V1 sync worker', () => {
 
     await worker.startV1Sync({ uid: UID, generationId: GENERATION });
 
-    expect(retaFinal.publishPlanRevision).toHaveBeenCalledWith(publish.data);
+    expect(retaFinal.publishPlanRevision).toHaveBeenCalledWith({
+      ...publish.data, uid: UID, generationId: GENERATION,
+    });
     expect(local.completePlanPublish).toHaveBeenCalledWith(
       'rfpub_1',
       expect.objectContaining({ status: 'published', revision: 1 }),
     );
+  });
+
+  it('suspends a Reta Final publication when its operation ID is already bound to another revision', async () => {
+    const publish = operation({ opId: 'rfpub_conflict', kind: 'reta-final-publish', data: {} });
+    persistentQueue([publish]);
+    retaFinal.publishPlanRevision.mockRejectedValue(Object.assign(new Error('opId conflict'), {
+      code: 'RETA_FINAL_OP_CONFLICT',
+    }));
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+    expect(local.markLocalOperationConflict).toHaveBeenCalledWith(publish.opId,
+      expect.objectContaining({ code: 'reta-final-op-conflict' }));
+    expect(local.markLocalOperationRetry).not.toHaveBeenCalled();
+    expect(local.completePlanPublish).not.toHaveBeenCalled();
   });
 
   it('applies a published plan pointer without reconciling staging records into state', async () => {
@@ -309,6 +330,13 @@ describe('V1 sync worker', () => {
     });
     retaFinal.applyPlanRevisionToState.mockImplementation(state => state);
     await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+    store.saveTimeout = 1;
+    store.saveStateToDB = vi.fn(async () => {
+      store.saveTimeout = null;
+      local.readLocalGeneration.mockResolvedValue({
+        state: { eventos: [{ id: 'local_pending' }] }, verified: true,
+      });
+    });
 
     await subscribed.handlers.onDelta({
       collection: 'meta',
@@ -321,7 +349,31 @@ describe('V1 sync worker', () => {
     expect(local.applyPublishedPlanRevision).toHaveBeenCalledWith(expect.objectContaining({
       uid: UID,
       generationId: GENERATION,
-      expectedState: { eventos: [] },
+      expectedState: { eventos: [{ id: 'local_pending' }] },
+    }));
+  });
+
+  it('preserves a newer ordinary cycle when the listener receives a removed plan pointer', async () => {
+    const pointerCommit = { seconds: 100, nanoseconds: 1 };
+    const planningCommit = { seconds: 100, nanoseconds: 2 };
+    const state = { eventos: [], planejamento: { tipo: 'ciclo', nome: 'Editado' } };
+    local.readLocalGeneration.mockResolvedValue({ state, verified: true, planningCommit });
+    remote.fetchPlanRevision.mockResolvedValue({ pointer: { committedAt: pointerCommit }, records: [] });
+    retaFinal.resolveVisiblePlanRevision.mockReturnValue({
+      planId: 'removed', revision: 2, removed: true, blocks: [],
+      metadata: { plan: { tipo: 'ciclo', nome: 'Restaurado', retaFinal: {} } },
+    });
+    const actual = await vi.importActual('../../src/js/sync/v1-next/reta-final.js');
+    retaFinal.applyPlanRevisionToState.mockImplementation(actual.applyPlanRevisionToState);
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+
+    await subscribed.handlers.onDelta({
+      collection: 'meta', entityId: 'retaFinalRevision', record: {}, baseline: false,
+    });
+
+    expect(local.readLocalGeneration).toHaveBeenCalledWith(UID, GENERATION, { includePlanningCommit: true });
+    expect(local.applyPublishedPlanRevision).toHaveBeenCalledWith(expect.objectContaining({
+      state, expectedState: state, publishedPlan: { planId: 'removed', revision: 2, removed: true },
     }));
   });
 
@@ -920,6 +972,39 @@ describe('V1 sync worker', () => {
     expect(remote.subscribeGeneration).toHaveBeenCalledTimes(3);
   });
 
+  it('waits for the server deadline before reopening a rate-limited listener', async () => {
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+    subscribed.handlers.onError(Object.assign(new Error('Quota'), {
+      code: 'V1_REMOTE_RATE_LIMITED',
+      cause: { headers: new Headers({ 'Retry-After': '90' }) },
+    }));
+
+    await vi.advanceTimersByTimeAsync(89_999);
+    expect(remote.subscribeGeneration).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(remote.subscribeGeneration).toHaveBeenCalledTimes(2);
+    expect(remote.applyRemoteOperation).not.toHaveBeenCalled();
+  });
+
+  it('defers the initial subscription in another worker sharing the same quota pause', async () => {
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+    subscribed.handlers.onError(Object.assign(new Error('Quota'), {
+      code: 'V1_REMOTE_RATE_LIMITED',
+      headers: new Headers({ 'Retry-After': '90' }),
+    }));
+    const firstWorker = worker;
+    try {
+      await loadWorker();
+      await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+      await vi.advanceTimersByTimeAsync(89_999);
+      expect(remote.subscribeGeneration).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(remote.subscribeGeneration).toHaveBeenCalledOnce();
+    } finally {
+      firstWorker.stopV1Sync();
+    }
+  });
+
   it('isolates a conflict to its entity and continues the remaining FIFO operations', async () => {
     const conflicted = operation();
     const healthy = operation({
@@ -1059,6 +1144,7 @@ describe('V1 sync worker', () => {
     await leaderRun;
     await followerRun;
 
+    expect(bootstrap.revalidateV1Generation).not.toHaveBeenCalled();
     expect(leaderRemote.applyRemoteOperation).toHaveBeenCalledTimes(1);
     expect(leaderQueue.get()).toEqual([]);
     leaderWorker.stopV1Sync();
@@ -1081,6 +1167,151 @@ describe('V1 sync worker', () => {
     worker.stopV1Sync();
     await vi.advanceTimersByTimeAsync(10000);
     expect(remote.applyRemoteOperation).toHaveBeenCalledTimes(27);
+  });
+
+  it('keeps unrelated items queued across manual drains after quota exhaustion', async () => {
+    const first = operation();
+    const second = operation({ opId: 'op_second', entityKey: 'evento:second', sequence: 2 });
+    const queue = persistentQueue([first, second]);
+    remote.applyRemoteOperation.mockRejectedValueOnce(
+      Object.assign(new Error('Quota exhausted'), { code: 'resource-exhausted' }),
+    );
+    remote.applyRemoteOperation.mockImplementation(async item => ({
+      acknowledged: true, receipt: receiptFor(item),
+    }));
+
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+    await worker.drainPendingOperations();
+
+    expect(remote.applyRemoteOperation).toHaveBeenCalledTimes(1);
+    expect(queue.get().map(item => item.opId)).toEqual([first.opId, second.opId]);
+
+    worker.stopV1Sync();
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(remote.applyRemoteOperation).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(17_000);
+    expect(remote.applyRemoteOperation).toHaveBeenCalledTimes(3);
+    expect(queue.get()).toEqual([]);
+  });
+
+  it('pauses revalidation requests when the generation read is rate limited', async () => {
+    const queue = persistentQueue([operation()]);
+    bootstrap.revalidateV1Generation.mockResolvedValueOnce({
+      status: 'requires-network', reason: 'V1_REMOTE_RATE_LIMITED', retryAt: Date.now() + 90_000,
+    });
+    remote.applyRemoteOperation.mockImplementation(async item => ({
+      acknowledged: true, receipt: receiptFor(item),
+    }));
+
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+    await worker.drainPendingOperations();
+    await vi.advanceTimersByTimeAsync(89_999);
+    expect(bootstrap.revalidateV1Generation).toHaveBeenCalledTimes(1);
+    expect(remote.applyRemoteOperation).not.toHaveBeenCalled();
+    expect(queue.get()).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(bootstrap.revalidateV1Generation).toHaveBeenCalledTimes(2);
+    expect(queue.get()).toEqual([]);
+  });
+
+  it('honors Retry-After on HTTP 429 even when it exceeds the normal retry window', async () => {
+    const queue = persistentQueue([operation()]);
+    remote.applyRemoteOperation.mockRejectedValueOnce(Object.assign(new Error(), {
+      status: 429, headers: new Headers({ 'Retry-After': '360' }),
+    }));
+    remote.applyRemoteOperation.mockImplementation(async item => ({
+      acknowledged: true, receipt: receiptFor(item),
+    }));
+
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+    await vi.advanceTimersByTimeAsync(359_999);
+    expect(remote.applyRemoteOperation).toHaveBeenCalledTimes(1);
+    expect(queue.get()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(remote.applyRemoteOperation).toHaveBeenCalledTimes(2);
+    expect(queue.get()).toEqual([]);
+  });
+
+  it('reuses the queue snapshot taken under the lease after generation validation', async () => {
+    const queue = persistentQueue([operation()]);
+    remote.applyRemoteOperation.mockImplementation(async item => ({
+      acknowledged: true, receipt: receiptFor(item),
+    }));
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+    expect(queue.get()).toEqual([]);
+    expect(local.getPendingOperations).toHaveBeenCalledTimes(3);
+  });
+
+  it('acknowledges two fresh event operations returned by one remote pair', async () => {
+    const first = operation({ attempts: 0 });
+    const second = operation({ opId: 'op_second', entityId: 'ev_second', entityKey: 'evento:ev_second',
+      sequence: 2, attempts: 0 });
+    const queue = persistentQueue([first, second]);
+    remote.applyRemoteOperationPair = vi.fn(async (...items) => items.map(item => ({
+      acknowledged: true, receipt: receiptFor(item),
+    })));
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION, remoteApi: remote });
+    expect(remote.applyRemoteOperationPair).toHaveBeenCalledOnce();
+    expect(remote.applyRemoteOperation).not.toHaveBeenCalled();
+    expect(queue.get()).toEqual([]);
+  });
+
+  it('preserves both items when an event pair hits quota and resumes with independent receipts', async () => {
+    const first = operation();
+    const second = operation({ opId: 'op_second', entityId: 'ev_second', entityKey: 'evento:ev_second',
+      sequence: 2 });
+    const queue = persistentQueue([first, second]);
+    remote.applyRemoteOperationPair = vi.fn().mockRejectedValue(Object.assign(new Error('Quota'), {
+      code: 'V1_REMOTE_RATE_LIMITED', headers: new Headers({ 'Retry-After': '90' }),
+    }));
+    remote.applyRemoteOperation.mockImplementation(async item => ({
+      acknowledged: true, receipt: receiptFor(item),
+    }));
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION, remoteApi: remote });
+    expect(remote.applyRemoteOperationPair).toHaveBeenCalledOnce();
+    expect(queue.get().map(item => [item.opId, item.status])).toEqual([
+      [first.opId, 'retry'], [second.opId, 'retry'],
+    ]);
+    await vi.advanceTimersByTimeAsync(89_999);
+    expect(remote.applyRemoteOperation).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(remote.applyRemoteOperation).toHaveBeenCalledTimes(2);
+    expect(queue.get()).toEqual([]);
+  });
+
+  it('stops the remaining drain when a paired write is denied', async () => {
+    const items = ['first', 'second', 'third'].map((name, index) => operation({
+      opId: 'op_' + name, entityId: name, entityKey: 'evento:' + name, sequence: index + 1,
+    }));
+    const queue = persistentQueue(items);
+    remote.applyRemoteOperationPair = vi.fn().mockRejectedValue(Object.assign(new Error('Denied'), {
+      code: 'V1_REMOTE_PERMISSION_DENIED',
+    }));
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION, remoteApi: remote });
+    expect(remote.applyRemoteOperationPair).toHaveBeenCalledOnce();
+    expect(remote.applyRemoteOperation).not.toHaveBeenCalled();
+    expect(queue.get().map(item => item.status)).toEqual(['retry', 'retry', 'pending']);
+  });
+
+  it('stops the next send when a listener opens the quota pause mid-drain', async () => {
+    const first = operation();
+    const second = operation({ opId: 'op_second', entityId: 'ev_second', entityKey: 'evento:ev_second',
+      sequence: 2 });
+    const queue = persistentQueue([first, second]);
+    remote.applyRemoteOperation.mockImplementationOnce(async item => {
+      subscribed.handlers.onError(Object.assign(new Error('Quota'), {
+        code: 'V1_REMOTE_RATE_LIMITED', headers: new Headers({ 'Retry-After': '90' }),
+      }));
+      return { acknowledged: true, receipt: receiptFor(item) };
+    }).mockImplementation(async item => ({ acknowledged: true, receipt: receiptFor(item) }));
+    await worker.startV1Sync({ uid: UID, generationId: GENERATION });
+    expect(remote.applyRemoteOperation).toHaveBeenCalledOnce();
+    expect(queue.get().map(item => item.opId)).toEqual([second.opId]);
+    await vi.advanceTimersByTimeAsync(90_001);
+    expect(queue.get()).toEqual([]);
   });
 
   it('retries a busy lease automatically', async () => {

@@ -9,6 +9,7 @@ import {
   createEmulatorGateway,
   runCommand,
 } from '../../scripts/v1-sync-migration.mjs';
+import { encodeDocId } from '../../src/js/sync/v1-next/contracts.js';
 
 const now = () => Date.UTC(2026, 10, 23, 13, 0, 0);
 let directory;
@@ -80,9 +81,11 @@ describe('V1 migration against Firestore Emulator', () => {
 
     const verified = await execute('verify', uid, backupPath, backup.sha256, stateDirectory, gateway);
     expect(verified.exitCode).toBe(0);
-    expect(verified.result.documentsRead).toBe(14);
+    expect(verified.result.documentsRead).toBe(13);
     expect(Object.values(verified.result.actualCounts).reduce((sum, count) => sum + count, 0))
-      .toBe(14);
+      .toBe(13);
+    expect(await gateway.getDocument(['v1SyncNamespaces', verified.result.generationId, 'meta',
+      encodeDocId('meta:planejamentoArquivado')])).toBeNull();
 
     const repeated = await execute('prepare', uid, backupPath, backup.sha256, stateDirectory,
       gateway, ['--batch-size', '2']);

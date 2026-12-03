@@ -275,16 +275,21 @@ export function resolveVisiblePlanRevision(manifestInput, records) {
 }
 
 /** Apply a resolved logical plan revision to the application state. */
-export function applyPlanRevisionToState(state, revision) {
+export function applyPlanRevisionToState(state, revision, { pointerCommit, planningCommit } = {}) {
   if (!isObject(state) || !isObject(revision) || !isObject(revision.metadata) ||
     !isObject(revision.metadata.plan) || !isObject(revision.metadata.plan.retaFinal) ||
     !Array.isArray(revision.blocks)) {
     fail('RETA_FINAL_REVISION_INVALID', 'Revisão aplicável ausente.');
   }
   const next = clone(state);
-  const plan = clone(revision.metadata.plan);
-  plan.retaFinal.blocos = clone(revision.blocks);
-  next.planejamento = plan;
+  const newerPlanning = pointerCommit && planningCommit &&
+    (planningCommit.seconds > pointerCommit.seconds ||
+      (planningCommit.seconds === pointerCommit.seconds && planningCommit.nanoseconds > pointerCommit.nanoseconds));
+  if (!(revision.removed === true && next.planejamento?.tipo !== 'reta_final' && newerPlanning)) {
+    const plan = clone(revision.metadata.plan);
+    plan.retaFinal.blocos = clone(revision.blocks);
+    next.planejamento = plan;
+  }
   if (revision.metadata.planejamentoArquivado !== undefined) {
     next.planejamentoArquivado = clone(revision.metadata.planejamentoArquivado);
   }

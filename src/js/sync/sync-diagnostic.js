@@ -7,14 +7,15 @@
  * failing without exposing the user's actual study data.
  */
 
-import { state } from '../store.js?v=8.37';
+import { getActiveV1Context, getLocalSyncStatus, getPendingOperations, state } from '../store.js?v=8.37';
 import { getFirestoreSyncStatus } from './firestore-sync-engine.js?v=8.37';
 import { getPendingFirestoreSnapshot } from './firestore-outbox.js?v=8.37';
 import { getSyncCreds, getSyncConfig } from '../cloud-sync.js?v=8.37';
+import { RATE_LIMITED, readPersistedRateLimit } from './v1-next/rate-limit.js';
 
 // The version baked at write time. Each APP_VERSION bump should also touch
 // this constant so the log surfaces the JS module version actually loaded.
-const DIAGNOSTIC_BUILD_VERSION = '10.14';
+const DIAGNOSTIC_BUILD_VERSION = '10.15';
 
 function safeCount(arr) {
   return Array.isArray(arr) ? arr.length : 0;
@@ -66,6 +67,35 @@ async function getServiceWorkerInfo() {
 }
 
 export async function buildSyncDiagnostic() {
+  const context = getActiveV1Context();
+  if (context) {
+    const { uid, generationId } = context;
+    const firestore = { mode: 'v1', source: 'local-indexeddb', localQueue: null };
+    try {
+      const [counts, heads] = await Promise.all([
+        getLocalSyncStatus(uid, generationId),
+        getPendingOperations(uid, generationId),
+      ]);
+      const { pending, retry, conflicts, acked } = counts;
+      firestore.localQueue = { pending, retry, conflicts, acked };
+      let oldest = Infinity;
+      let nextRetry = Infinity;
+      for (const head of heads) {
+        oldest = Math.min(oldest, Date.parse(head.createdAt) || Infinity);
+        nextRetry = Math.min(nextRetry, Date.parse(head.nextAttemptAt) || Infinity);
+      }
+      firestore.oldestQueueHeadAgeMs = Number.isFinite(oldest) ? Math.max(0, Date.now() - oldest) : null;
+      firestore.nextQueueHeadRetryAt = Number.isFinite(nextRetry) ? new Date(nextRetry).toISOString() : null;
+    } catch {
+      firestore.localQueueUnavailable = true;
+    }
+    const quota = readPersistedRateLimit(context);
+    firestore.persistedRateLimit = quota && quota.until > Date.now()
+      ? { reason: RATE_LIMITED, attempts: quota.attempts, retryAt: new Date(quota.until).toISOString() }
+      : null;
+    return { timestamp: new Date().toISOString(), appVersion: DIAGNOSTIC_BUILD_VERSION, firestore };
+  }
+
   const config = state.config || {};
   const firestoreStatus = getFirestoreSyncStatus();
 

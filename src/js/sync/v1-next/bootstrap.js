@@ -1,4 +1,5 @@
 import { convertBackupV12, reconstituteBackupV12 } from './backup-codec.js';
+import { RATE_LIMITED, readRetryAfter } from './rate-limit.js';
 import {
   entityCollectionForType,
   validateManifest,
@@ -58,6 +59,7 @@ function requiresNetwork(error) {
     'V1_REMOTE_UNAVAILABLE',
     'V1_REMOTE_TIMEOUT',
     'V1_REMOTE_READ_FAILED',
+    RATE_LIMITED,
   ].includes(error?.code);
 }
 
@@ -182,6 +184,7 @@ export async function bootstrapV1Generation({
     const verifyManifestBaseline = fetched.evolved !== true;
     const verified = validateV1Baseline(fetched, { verifyManifestBaseline });
     let installedState = verified.state;
+    let publishedPlan = null;
     if (fetched.planRevision?.pointer) {
       const { applyPlanRevisionToState, resolveVisiblePlanRevision } =
         await import('./reta-final.js');
@@ -189,7 +192,12 @@ export async function bootstrapV1Generation({
         fetched.planRevision.pointer,
         fetched.planRevision.records,
       );
-      installedState = applyPlanRevisionToState(installedState, revision);
+      installedState = applyPlanRevisionToState(installedState, revision, {
+        pointerCommit: fetched.planRevision.pointer.committedAt,
+        planningCommit: fetched.entityMeta?.find(item => item.entityKey === 'meta:planejamento')?.committedAt,
+      });
+      publishedPlan = { planId: revision.planId, revision: revision.revision,
+        removed: revision.removed === true };
     }
     await local.installRemoteBaseline({
       uid,
@@ -197,6 +205,7 @@ export async function bootstrapV1Generation({
       state: installedState,
       manifest: current.manifest,
       entityMeta: fetched.entityMeta,
+      ...(publishedPlan ? { publishedPlan } : {}),
       now,
       verifyManifestBaseline,
     });
@@ -259,7 +268,7 @@ export async function revalidateV1Generation({
     const pointer = await local.readV1GenerationPointer(uid);
     if (!pointer) return { status: 'requires-network' };
     const current = checkedCurrentGeneration(
-      await remoteApi.getCurrentGeneration(uid),
+      await remoteApi.getCurrentGeneration(uid, pointer.generationId),
       uid,
     );
     if (current.generationId !== pointer.generationId) {
@@ -279,9 +288,11 @@ export async function revalidateV1Generation({
         // Preserve the original fixed bootstrap failure.
       }
     }
+    const retryAt = error?.code === RATE_LIMITED ? readRetryAfter(error) : undefined;
     return {
       status: requiresNetwork(error) ? 'requires-network' : 'blocked',
       reason: safeReason(error),
+      ...(retryAt === undefined ? {} : { retryAt }),
     };
   }
 }

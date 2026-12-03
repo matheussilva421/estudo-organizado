@@ -8,6 +8,7 @@ import {
   validateRecord,
 } from './contracts.js';
 import { sha256Utf8 } from './sha256.js';
+import { isRateLimitError, RATE_LIMITED } from './rate-limit.js';
 
 const TOKEN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -123,6 +124,9 @@ function checkedManifest(manifest, generationId) {
 function sdkFailure(error, fallbackCode = 'V1_REMOTE_UNAVAILABLE') {
   if (error?.code?.startsWith?.('V1_REMOTE_')) return error;
   const code = error?.code || '';
+  if (isRateLimitError(error)) {
+    return remoteError(RATE_LIMITED, 'Firestore limitou temporariamente a sincronização.', error);
+  }
   if (code === 'permission-denied') {
     return remoteError('V1_REMOTE_PERMISSION_DENIED', 'Firestore negou a operação.', error);
   }
@@ -352,7 +356,7 @@ function generationFromSnapshot(controlSnapshot, manifestSnapshot) {
   return { generationId: control.generationId, control, manifest };
 }
 
-async function readCurrentGeneration(config, uid) {
+async function readCurrentGeneration(config, uid, expectedGenerationId) {
   const controlSnapshot = await config.sdk.getDoc(controlRef(config, uid));
   if (controlSnapshot.metadata?.fromCache !== false) {
     fail('V1_REMOTE_CACHE_REJECTED', 'O controle da geração não veio do servidor.');
@@ -360,6 +364,9 @@ async function readCurrentGeneration(config, uid) {
   if (!controlSnapshot.exists()) return null;
   const control = controlSnapshot.data();
   validateControl(control);
+  if (expectedGenerationId !== undefined && control.generationId !== expectedGenerationId) {
+    fail('V1_REMOTE_GENERATION_INVALID', 'A geração da operação não é a geração atual.');
+  }
   const manifestSnapshot = await config.sdk.getDoc(
     manifestRef(config, uid, control.generationId),
   );
@@ -391,13 +398,13 @@ async function readCurrentGenerationInTransaction(transaction, config, uid, gene
 }
 
 /** Read and validate the Admin-owned pointer plus its active manifest. */
-export async function getCurrentGeneration(uid) {
+export async function getCurrentGeneration(uid, expectedGenerationId) {
   validateUid(uid);
   const config = requireConfig();
   requireAuth(config, uid);
   requireOnline(config);
   try {
-    return await readCurrentGeneration(config, uid);
+    return await readCurrentGeneration(config, uid, expectedGenerationId);
   } catch (error) {
     throw sdkFailure(error, 'V1_REMOTE_READ_FAILED');
   }
@@ -408,6 +415,88 @@ export async function getCurrentGeneration(uid) {
  * written by the same Firestore transaction. A transaction read of the receipt
  * makes retries idempotent, including after a lost response.
  */
+/** Staging is verified by the final pointer transaction before becoming visible. */
+export async function stageRemotePlanBatches(operations) {
+  const [first] = operations;
+  if (!first || operations.length > 2 || operations.some(operation =>
+    operation.uid !== first.uid || operation.generationId !== first.generationId ||
+    operation.entityType !== 'meta' ||
+    !operation.entityId?.startsWith?.('retaFinalRevision:batch:') ||
+    operation.action !== 'upsert' || operation.baseRevision !== 0) ||
+    new Set(operations.map(operation => operation.opId)).size !== operations.length ||
+    new Set(operations.map(operation => operation.entityId)).size !== operations.length) {
+    fail('V1_REMOTE_INVALID_OPERATION', 'Operação de preparação de revisão inválida.');
+  }
+  const normalized = operations.map(normalizeOperation);
+  await runV1RemoteTransaction(first, async ({ transaction, sdk, db, uid }) => {
+    const config = { sdk, db };
+    const writes = [];
+    for (const operation of normalized) {
+      const receiptRef = operationRef(config, uid, operation);
+      const receipt = await transaction.get(receiptRef);
+      if (receipt.exists()) {
+        validateReceiptForOperation(receipt.data(), operation);
+        continue;
+      }
+      const recordRef = entityRef(config, uid, operation);
+      if ((await transaction.get(recordRef)).exists()) {
+        fail('V1_REMOTE_OP_CONFLICT', 'Já existe um lote de revisão com outra operação.');
+      }
+      writes.push([recordRef, recordForOperation(operation, sdk.serverTimestamp())]);
+      writes.push([receiptRef, receiptForOperation(operation, sdk.serverTimestamp())]);
+    }
+    for (const [ref, data] of writes) transaction.set(ref, data);
+  });
+}
+
+async function prepareRemoteOperation(transaction, config, normalized, stageWrite) {
+  const receiptSnapshot = await transaction.get(
+    operationRef(config, normalized.uid, normalized),
+  );
+  if (receiptSnapshot.exists()) {
+    const receipt = validateReceiptForOperation(receiptSnapshot.data(), normalized);
+    return { type: 'replay', receipt };
+  }
+
+  const entitySnapshot = await transaction.get(
+    entityRef(config, normalized.uid, normalized),
+  );
+  let remoteRecord = null;
+  if (entitySnapshot.exists()) {
+    remoteRecord = entitySnapshot.data();
+    try {
+      validateRecord(remoteRecord);
+    } catch (error) {
+      fail('V1_REMOTE_INVALID_RECORD', 'Entidade remota inválida.', error);
+    }
+  }
+  const remoteRevision = remoteRecord ? remoteRecord.revision : 0;
+  const revisionComparison = classifyRevisions(
+    normalized.baseRevision,
+    remoteRevision,
+    { remoteDeleted: remoteRecord?.deleted === true },
+  );
+  if (revisionComparison !== 'equal') {
+    return {
+      type: 'conflict',
+      remoteRevision,
+      remoteRecord,
+      reason: remoteRecord?.deleted ? 'tombstone' : 'revision',
+    };
+  }
+
+  const entity = recordForOperation(normalized, config.sdk.serverTimestamp());
+  const receipt = receiptForOperation(normalized, config.sdk.serverTimestamp());
+  try {
+    validateRecord({ ...entity, updatedAt: { seconds: 1, nanoseconds: 0 } });
+  } catch (error) {
+    fail('V1_REMOTE_INVALID_OPERATION', 'A entidade remota não passou na validação.', error);
+  }
+  stageWrite(entityRef(config, normalized.uid, normalized), entity);
+  stageWrite(operationRef(config, normalized.uid, normalized), receipt);
+  return { type: 'applied' };
+}
+
 export async function applyRemoteOperation(operation) {
   const normalized = normalizeOperation(operation);
   const config = requireConfig();
@@ -424,57 +513,14 @@ export async function applyRemoteOperation(operation) {
         normalized.uid,
         normalized.generationId,
       );
-      const receiptSnapshot = await transaction.get(
-        operationRef(config, normalized.uid, normalized),
-      );
-      if (receiptSnapshot.exists()) {
-        const receipt = validateReceiptForOperation(receiptSnapshot.data(), normalized);
-        return { type: 'replay', receipt };
-      }
-
-      const entitySnapshot = await transaction.get(
-        entityRef(config, normalized.uid, normalized),
-      );
-      let remoteRecord = null;
-      if (entitySnapshot.exists()) {
-        remoteRecord = entitySnapshot.data();
-        try {
-          validateRecord(remoteRecord);
-        } catch (error) {
-          fail('V1_REMOTE_INVALID_RECORD', 'Entidade remota inválida.', error);
-        }
-      }
-      const remoteRevision = remoteRecord ? remoteRecord.revision : 0;
-      const revisionComparison = classifyRevisions(
-        normalized.baseRevision,
-        remoteRevision,
-        { remoteDeleted: remoteRecord?.deleted === true },
-      );
-      if (revisionComparison !== 'equal') {
-        return {
-          type: 'conflict',
-          remoteRevision,
-          remoteRecord,
-          reason: remoteRecord?.deleted ? 'tombstone' : 'revision',
-        };
-      }
-
-      const entity = recordForOperation(normalized, config.sdk.serverTimestamp());
-      const receipt = receiptForOperation(normalized, config.sdk.serverTimestamp());
-      try {
-        validateRecord({ ...entity, updatedAt: { seconds: 1, nanoseconds: 0 } });
-      } catch (error) {
-        fail('V1_REMOTE_INVALID_OPERATION', 'A entidade remota não passou na validação.', error);
-      }
-      transaction.set(entityRef(config, normalized.uid, normalized), entity);
-      transaction.set(operationRef(config, normalized.uid, normalized), receipt);
-      return { type: 'applied' };
+      return prepareRemoteOperation(transaction, config, normalized,
+        (ref, data) => transaction.set(ref, data));
     });
   } catch (error) {
     const failure = sdkFailure(error, 'V1_REMOTE_TRANSACTION_FAILED');
     if (failure.code === 'V1_REMOTE_PERMISSION_DENIED') {
       try {
-        const current = await readCurrentGeneration(config, normalized.uid);
+        const current = await readCurrentGeneration(config, normalized.uid, normalized.generationId);
         if (!current || current.generationId !== normalized.generationId) {
           fail('V1_REMOTE_GENERATION_INVALID', 'A geração da operação não está ativa.');
         }
@@ -502,6 +548,10 @@ export async function applyRemoteOperation(operation) {
     if (!outcome) throw failure;
   }
 
+  return resolveRemoteOutcome(config, normalized, outcome);
+}
+
+async function resolveRemoteOutcome(config, normalized, outcome) {
   if (outcome.type === 'conflict') {
     return {
       opId: normalized.opId,
@@ -539,7 +589,8 @@ export async function applyRemoteOperation(operation) {
   } catch (error) {
     throw sdkFailure(error, 'V1_REMOTE_ACK_FAILED');
   }
-  if (!receiptSnapshot.exists()) {
+  if (!receiptSnapshot.exists() || receiptSnapshot.metadata?.fromCache !== false ||
+    receiptSnapshot.metadata?.hasPendingWrites === true) {
     fail('V1_REMOTE_ACK_FAILED', 'O recibo não está disponível após o commit.');
   }
   const receipt = validateReceiptForOperation(receiptSnapshot.data(), normalized);
@@ -550,6 +601,30 @@ export async function applyRemoteOperation(operation) {
     acknowledged: true,
     receipt,
   };
+}
+
+/** Commit two independent queue heads under one generation check. */
+export async function applyRemoteOperationPair(first, second) {
+  const operations = [normalizeOperation(first), normalizeOperation(second)];
+  const [left, right] = operations;
+  if (left.uid !== right.uid || left.generationId !== right.generationId ||
+    (left.entityType === right.entityType && left.entityId === right.entityId) ||
+    left.opId === right.opId) {
+    fail('V1_REMOTE_INVALID_OPERATION', 'Operações agrupadas devem pertencer a entidades distintas da mesma geração.');
+  }
+  const config = requireConfig();
+  const outcomes = await runV1RemoteTransaction(left, async ({ transaction }) => {
+    const writes = [];
+    const outcomes = [];
+    for (const operation of operations) {
+      outcomes.push(await prepareRemoteOperation(transaction, config, operation,
+        (ref, data) => writes.push([ref, data])));
+    }
+    for (const [ref, data] of writes) transaction.set(ref, data);
+    return outcomes;
+  });
+  return Promise.all(operations.map((operation, index) =>
+    resolveRemoteOutcome(config, operation, outcomes[index])));
 }
 
 function recordsFromSnapshot(snapshot, collectionName, generationId, entityMeta = null, planRecords = null) {
@@ -582,7 +657,8 @@ function recordsFromSnapshot(snapshot, collectionName, generationId, entityMeta 
       item.entityId === 'retaFinalRevision' ||
       (typeof item.entityId === 'string' && item.entityId.startsWith('retaFinalRevision:batch:')));
     if (isPlanRecord) {
-      planRecords?.push(item);
+      planRecords?.push(item.entityId === 'retaFinalRevision'
+        ? { ...item, committedAt: record.updatedAt } : item);
     } else {
       records.push(item);
     }
@@ -596,6 +672,8 @@ function recordsFromSnapshot(snapshot, collectionName, generationId, entityMeta 
       opDigest: record.opDigest,
       dataText: record.data,
       record: item,
+      ...(item.entityType === 'meta' && item.entityId === 'planejamento'
+        ? { committedAt: record.updatedAt } : {}),
     });
   }
   return records;
@@ -741,30 +819,48 @@ export async function fetchGenerationRecords(uid, generationId) {
   };
 }
 
-/** Read only the Reta Final staging batches and pointer for a generation. */
+/** Read the current pointer and exactly the immutable batches it references. */
 export async function fetchPlanRevision(uid, generationId) {
   validateUid(uid);
   validateGenerationId(generationId);
   const config = requireConfig();
   requireAuth(config, uid);
   requireOnline(config);
-  let snapshot;
-  try {
-    snapshot = await config.sdk.getDocsFromServer(config.sdk.collection(
+  const planRecords = [];
+  const read = async (entityId) => {
+    const snapshot = await config.sdk.getDoc(config.sdk.doc(
       config.db, 'users', uid, 'v1SyncNamespaces', generationId, 'meta',
+      encodeDocId(recordKey('meta', entityId)),
     ));
+    if (snapshot.metadata?.fromCache !== false || snapshot.metadata?.hasPendingWrites === true) {
+      fail('V1_REMOTE_CACHE_REJECTED', 'O plano remoto não veio do servidor.');
+    }
+    return snapshot;
+  };
+  try {
+    const pointerSnapshot = await read('retaFinalRevision');
+    if (!pointerSnapshot.exists()) return { pointer: null, records: [] };
+    recordsFromSnapshot({ docs: [pointerSnapshot] }, 'meta', generationId, null, planRecords);
+    const pointer = planRecords[0];
+    if (!pointer) return { pointer: null, records: [] };
+    const descriptors = pointer.data?.batches;
+    if (!Array.isArray(descriptors) || descriptors.length !== pointer.data.batchCount ||
+      descriptors.some(batch => !/^retaFinalRevision:batch:[a-f0-9]{32,64}$/.test(batch?.entityId)) ||
+      new Set(descriptors.map(batch => batch.entityId)).size !== descriptors.length) {
+      fail('V1_REMOTE_INVALID_RECORD', 'O ponteiro contém descritores inválidos.');
+    }
+    for (let offset = 0; offset < descriptors.length; offset += 8) {
+      const docs = await Promise.all(descriptors.slice(offset, offset + 8).map(async ({ entityId }) => {
+        const snapshot = await read(entityId);
+        if (!snapshot.exists()) fail('V1_REMOTE_INVALID_RECORD', 'Falta um lote da revisão visível.');
+        return snapshot;
+      }));
+      recordsFromSnapshot({ docs }, 'meta', generationId, null, planRecords);
+    }
+    return { pointer, records: planRecords };
   } catch (error) {
     throw sdkFailure(error, 'V1_REMOTE_READ_FAILED');
   }
-  if (snapshot.metadata?.fromCache !== false) {
-    fail('V1_REMOTE_CACHE_REJECTED', 'O plano remoto não veio do servidor.');
-  }
-  const planRecords = [];
-  recordsFromSnapshot(snapshot, 'meta', generationId, null, planRecords);
-  return {
-    pointer: planRecords.find(item => item.entityId === 'retaFinalRevision') || null,
-    records: planRecords,
-  };
 }
 
 function emitDelta(entry, delta, targetSubscriber = null) {

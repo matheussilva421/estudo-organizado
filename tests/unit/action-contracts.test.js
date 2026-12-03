@@ -419,18 +419,6 @@ describe('data-action contracts', () => {
     );
   });
 
-  it('preserves the current service worker precache while clearing old caches', () => {
-    const swRegisterSource = read('src/js/sw-register.js');
-
-    expect(swRegisterSource).toContain(
-      'const serviceWorkerScriptUrl = document.currentScript?.src || window.location.href;'
-    );
-    expect(swRegisterSource).toContain(
-      'const currentCacheName = assetVersion ? `estudo-organizado-v${assetVersion}` : null;'
-    );
-    expect(swRegisterSource).toContain('cacheName !== currentCacheName');
-  });
-
   it('guards service worker registration before reading registration scope', () => {
     const swRegisterSource = read('src/js/sw-register.js');
 

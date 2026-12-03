@@ -1,4 +1,4 @@
-const APP_VERSION = '10.14';
+const APP_VERSION = '10.15';
 const CACHE_NAME = `estudo-organizado-v${APP_VERSION}`;
 
 const ASSET_PATHS = [
@@ -133,6 +133,7 @@ const ASSET_PATHS = [
   './js/sync/v1-next/bootstrap.js',
   './js/sync/v1-next/contracts.js',
   './js/sync/v1-next/local.js',
+  './js/sync/v1-next/rate-limit.js',
   './js/sync/v1-next/remote.js',
   './js/sync/v1-next/reta-final.js',
   './js/sync/v1-next/sha256.js',
@@ -232,7 +233,9 @@ self.addEventListener('install', (evt) => {
   evt.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
       console.log('SW: Caching App Shell');
-      return cache.addAll(ASSETS);
+      return cache.addAll(ASSETS.map(path => new Request(new URL(path, self.location.href), {
+        cache: 'reload',
+      })));
     })
   );
   self.skipWaiting();
@@ -241,14 +244,10 @@ self.addEventListener('install', (evt) => {
 // Activate Event (Delete old caches)
 self.addEventListener('activate', (evt) => {
   evt.waitUntil(
-    Promise.all([
-      caches.keys().then((keys) => {
-        return Promise.all(
-          keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
-        );
-      }),
-      self.clients.claim(),
-    ])
+    caches.keys().then(keys => Promise.all(keys
+      .filter(key => key.startsWith('estudo-organizado-v') && key !== CACHE_NAME)
+      .map(key => caches.delete(key))))
+      .then(() => self.clients.claim())
   );
 });
 
@@ -278,8 +277,7 @@ function networkFirst(request) {
           .catch(() => {});
       }
       return res;
-    })
-    .catch(() => caches.match(request));
+    });
 }
 
 function staleWhileRevalidate(request) {
@@ -300,15 +298,13 @@ function staleWhileRevalidate(request) {
 }
 
 function cacheFirst(request) {
-  return caches.match(request).then((cached) => {
+  return caches.open(CACHE_NAME).then(async (cache) => {
+    const cached = await cache.match(request);
     if (cached) return cached;
     return fetch(request).then((res) => {
       if (res.ok) {
         const clone = res.clone();
-        caches
-          .open(CACHE_NAME)
-          .then((cache) => cache.put(request, clone))
-          .catch(() => {});
+        cache.put(request, clone).catch(() => {});
       }
       return res;
     });
@@ -335,20 +331,20 @@ self.addEventListener('fetch', (evt) => {
       ? new Request(evt.request, { cache: 'no-store' })
       : evt.request;
 
-    evt.respondWith(
-      networkFirst(request).catch(() =>
-        caches
-          .match(`./index.html?v=${APP_VERSION}`)
-          .then((v) => v || caches.match('./index.html'))
-          .then((v) => v || caches.match('./'))
-          .then((v) => v || fetch('./index.html'))
-      )
-    );
+    evt.respondWith((async () => {
+      try {
+        return await networkFirst(request);
+      } catch {
+        const cache = await caches.open(CACHE_NAME);
+        return (await cache.match(`./index.html?v=${APP_VERSION}`)) ||
+          (await cache.match(request)) || (await cache.match('./')) || self.Response.error();
+      }
+    })());
     return;
   }
 
   // Scripts and styles: stale-while-revalidate for speed
-  if (dest === 'script' || dest === 'style') {
+  if (dest === 'script' || dest === 'style' || isShellAssetRequest(url)) {
     const request = isShellAssetRequest(url)
       ? new Request(evt.request, { cache: 'no-store' })
       : evt.request;

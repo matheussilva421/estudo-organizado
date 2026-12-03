@@ -68,14 +68,15 @@ describe('sw-register.js', () => {
     errorSpy.mockRestore();
   });
 
-  it('cleans old caches on load', async () => {
+  it('leaves cache cleanup to the worker even when a newer cache is present', async () => {
     vi.resetModules();
     global.caches.keys = vi.fn(() => Promise.resolve([
       'estudo-organizado-v1.0',
       'estudo-organizado-v0.9',
+      'estudo-organizado-v1.1',
     ]));
     await import('../../src/js/sw-register.js?v=8.37');
-    expect(global.caches.delete).toHaveBeenCalledWith('estudo-organizado-v0.9');
+    expect(global.caches.delete).not.toHaveBeenCalled();
   });
 
   it('tolerates minimal registration objects without addEventListener/update', async () => {

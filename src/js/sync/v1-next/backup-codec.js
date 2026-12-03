@@ -337,6 +337,18 @@ export function reconstituteBackupV12(records) {
   // Re-conversion validates topology/IDs and prevents accepting injected secrets.
   for (const name of COLLECTIONS) {
     const sorted = [...records[name]].sort((a, b) => comparePaths(a.path, b.path));
+    // Older writers emitted one explicit record for a cleared archived plan.
+    if (name === 'meta' && tree.planejamentoArquivado === null) {
+      const legacyNull = canonical({
+        key: 'meta:planejamentoArquivado',
+        entityType: 'meta',
+        entityId: 'planejamentoArquivado',
+        path: ['planejamentoArquivado'],
+        data: null,
+      });
+      const index = sorted.findIndex(record => canonical(record) === legacyNull);
+      if (index !== -1) sorted.splice(index, 1);
+    }
     if (canonical(rebuilt.records[name]) !== canonical(sorted)) fail([], 'record topology or sanitation mismatch');
   }
   return tree;

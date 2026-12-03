@@ -1,5 +1,4 @@
 if ('serviceWorker' in navigator) {
-  const serviceWorkerScriptUrl = document.currentScript?.src || window.location.href;
   // How often to ask the SW to look for a new version while the tab is open.
   // Without this, reg.update() would only run on window.load — leaving tabs
   // that stay open for hours stuck on stale code until manual refresh.
@@ -44,17 +43,6 @@ if ('serviceWorker' in navigator) {
 
   window.addEventListener('load', async () => {
     try {
-      const assetVersion = new URL(serviceWorkerScriptUrl).searchParams.get('v');
-      const currentCacheName = assetVersion ? `estudo-organizado-v${assetVersion}` : null;
-
-      // Limpar caches antigos sem apagar o precache da versao atual.
-      const cacheNames = await caches.keys();
-      for (const cacheName of cacheNames) {
-        if (cacheName.includes('estudo-organizado') && cacheName !== currentCacheName) {
-          await caches.delete(cacheName);
-        }
-      }
-
       let refreshing = false;
       const hadServiceWorkerController = Boolean(navigator.serviceWorker.controller);
       navigator.serviceWorker.addEventListener('controllerchange', () => {

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { encodeDocId, encodeRecordData } from '../../src/js/sync/v1-next/contracts.js';
 import {
   applyRemoteOperation,
+  applyRemoteOperationPair,
   fetchGenerationRecords,
   getCurrentGeneration,
   subscribeGeneration,
@@ -126,6 +127,105 @@ function configure(fake, auth = { currentUser: { uid: 'A' } }, isOnline = undefi
 }
 
 describe('V1 remote injected contract', () => {
+  it('checks generation once and commits receipts for two independent events', async () => {
+    const documents = new Map();
+    const read = vi.fn(async target => snapshot(documents.get(target.path)));
+    const transaction = vi.fn(async (_db, work) => work({
+      get: read,
+      set: (target, value) => documents.set(target.path, { ...value, updatedAt: stamp }),
+    }));
+    const fake = sdkWith({ documents, transaction });
+    documents.set(fake.paths.control, control);
+    documents.set(fake.paths.manifest, manifest);
+    configure(fake);
+    const other = { ...item, key: 'evento:e2', entityId: 'e2', path: ['eventos', 1],
+      data: { ...item.data, id: 'e2' } };
+    const otherText = encodeRecordData(other);
+    const second = operation({ opId: 'op2', entityId: other.entityId, entityKey: other.key,
+      path: other.path, data: other.data, dataText: otherText, opDigest: digest(otherText) });
+
+    await expect(applyRemoteOperationPair(operation(), second)).resolves.toMatchObject([
+      { opId: 'op1', acknowledged: true }, { opId: 'op2', acknowledged: true },
+    ]);
+    expect(transaction).toHaveBeenCalledOnce();
+    expect(read.mock.calls.filter(([ref]) => ref.path === fake.paths.control)).toHaveLength(1);
+    expect(read.mock.calls.filter(([ref]) => ref.path === fake.paths.manifest)).toHaveLength(1);
+    expect(documents.get(fake.paths.receipt)).toMatchObject({ opId: 'op1' });
+  });
+
+  it('replays both committed items individually when one receipt read failed', async () => {
+    const documents = new Map();
+    const write = vi.fn((target, value) => documents.set(target.path, { ...value, updatedAt: stamp }));
+    const transaction = vi.fn(async (_db, work) => work({
+      get: async target => snapshot(documents.get(target.path)),
+      set: write,
+    }));
+    const fake = sdkWith({ documents, transaction });
+    documents.set(fake.paths.control, control);
+    documents.set(fake.paths.manifest, manifest);
+    const read = fake.sdk.getDoc;
+    fake.sdk.getDoc = vi.fn(async target => {
+      if (target.path.endsWith('/operations/op2')) throw new Error('Receipt read interrupted');
+      return read(target);
+    });
+    configure(fake);
+    const other = { ...item, key: 'evento:e2', entityId: 'e2', path: ['eventos', 1],
+      data: { ...item.data, id: 'e2' } };
+    const otherText = encodeRecordData(other);
+    const second = operation({ opId: 'op2', entityId: other.entityId, entityKey: other.key,
+      path: other.path, data: other.data, dataText: otherText, opDigest: digest(otherText) });
+
+    await expect(applyRemoteOperationPair(operation(), second)).rejects.toMatchObject({
+      code: 'V1_REMOTE_ACK_FAILED',
+    });
+    expect(write).toHaveBeenCalledTimes(4);
+    await expect(Promise.all([applyRemoteOperation(operation()), applyRemoteOperation(second)])).resolves.toMatchObject([
+      { acknowledged: true, receipt: { opId: 'op1' } },
+      { acknowledged: true, receipt: { opId: 'op2' } },
+    ]);
+    expect(write).toHaveBeenCalledTimes(4);
+  });
+
+  it('rejects a changed generation after one remote read', async () => {
+    const fake = sdkWith();
+    fake.sdk.getDoc = vi.fn().mockResolvedValue(snapshot(control));
+    configure(fake);
+
+    await expect(getCurrentGeneration('A', 'g_old')).rejects.toMatchObject({
+      code: 'V1_REMOTE_GENERATION_INVALID',
+    });
+    expect(fake.sdk.getDoc).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the original SDK quota failure on a generation read', async () => {
+    const fake = sdkWith();
+    const failure = Object.assign(new Error('Synthetic quota failure'), { code: 'resource-exhausted' });
+    fake.sdk.getDoc = vi.fn().mockRejectedValue(failure);
+    configure(fake);
+
+    await expect(getCurrentGeneration('A')).rejects.toMatchObject({
+      code: 'V1_REMOTE_RATE_LIMITED', cause: failure,
+    });
+    expect(fake.sdk.getDoc).toHaveBeenCalledTimes(1);
+    expect(fake.sdk.runTransaction).not.toHaveBeenCalled();
+  });
+
+  it('surfaces an SDK transaction HTTP 429 without application retries or fallback reads', async () => {
+    const failure = Object.assign(new Error('Synthetic throttling'), {
+      status: 429, headers: new Headers({ 'Retry-After': '90' }),
+    });
+    const transaction = vi.fn().mockRejectedValue(failure);
+    const fake = sdkWith({ transaction });
+    const read = vi.spyOn(fake.sdk, 'getDoc');
+    configure(fake);
+
+    await expect(applyRemoteOperation(operation())).rejects.toMatchObject({
+      code: 'V1_REMOTE_RATE_LIMITED', cause: failure,
+    });
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it('accepts verified or active manifests and rejects staging or retired generations', async () => {
     const fake = sdkWith({ documents: new Map([
       ['users/A/v1SyncControl/current', control],
@@ -218,6 +318,25 @@ describe('V1 remote injected contract', () => {
     await expect(applyRemoteOperation(operation())).rejects.toMatchObject({
       code: 'V1_REMOTE_GENERATION_INVALID',
     });
+  });
+
+  it('does not acknowledge a cached receipt after a commit', async () => {
+    const documents = new Map();
+    let fake;
+    fake = sdkWith({
+      documents,
+      cachedPaths: new Set(['users/A/v1SyncNamespaces/g1/operations/op1']),
+      transaction: vi.fn(async (_db, work) => work({
+        get: async target => snapshot(documents.get(target.path)),
+        set: (target, value) => documents.set(target.path, { ...value, updatedAt: stamp }),
+      })),
+    });
+    documents.set(fake.paths.control, control);
+    documents.set(fake.paths.manifest, manifest);
+    configure(fake);
+
+    await expect(applyRemoteOperation(operation())).rejects.toMatchObject({ code: 'V1_REMOTE_ACK_FAILED' });
+    await expect(applyRemoteOperation(operation())).resolves.toMatchObject({ acknowledged: true });
   });
 
   it('surfaces timeout without a false ACK so the durable receipt can be retried', async () => {

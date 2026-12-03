@@ -3,6 +3,7 @@ import {
   applyPublishedPlanRevision,
   acquireV1WorkerLease,
   claimLocalOperation,
+  claimLocalOperationPair,
   clearActiveV1Context,
   completePlanPublish,
   getActiveV1Context,
@@ -16,7 +17,7 @@ import {
   renewV1WorkerLease,
   setActiveV1Context,
 } from './local.js';
-import { applyRemoteOperation, fetchPlanRevision, subscribeGeneration } from './remote.js';
+import { applyRemoteOperation, applyRemoteOperationPair, fetchPlanRevision, subscribeGeneration } from './remote.js';
 import {
   applyPlanRevisionToState,
   publishPlanRevision,
@@ -28,6 +29,7 @@ import {
   revalidateV1Generation,
 } from './bootstrap.js';
 import { preserveLocalOperationalState } from './backup-codec.js';
+import { isRateLimitError, RATE_LIMITED, rateLimitKey, readPersistedRateLimit, readRetryAfter } from './rate-limit.js';
 import { hasOpenModalOrEditableFocus } from '../../app/interaction-state.js?v=8.37';
 import { stableStringify } from '../../store/normalize-state.js?v=8.37';
 
@@ -52,6 +54,7 @@ const CONFLICT_CODES = new Set([
 ]);
 const DEFAULT_REMOTE_API = Object.freeze({
   applyRemoteOperation,
+  applyRemoteOperationPair,
   fetchPlanRevision,
   subscribeGeneration,
 });
@@ -105,6 +108,25 @@ function clearTimer(entry, field) {
 
 function retryDelay(attempts) {
   return Math.min(RETRY_MAX_MS, RETRY_BASE_MS * (2 ** Math.max(0, attempts - 1)));
+}
+
+function openRateLimit(entry, error, retryAt = readRetryAfter(error)) {
+  if (!isRateLimitError(error)) return false;
+  const previous = readRateLimit(entry);
+  const attempts = (previous?.attempts ?? 0) + 1;
+  const delay = Math.min(30 * 60_000, 60_000 * 2 ** (attempts - 1));
+  entry.rateLimit = { attempts, until: Math.max(Date.now() + delay * (1 + Math.random() * 0.25), retryAt ?? 0) };
+  try { localStorage.setItem(rateLimitKey(entry), JSON.stringify(entry.rateLimit)); } catch { /* storage unavailable */ }
+  return true;
+}
+
+function readRateLimit(entry) {
+  return readPersistedRateLimit(entry) ?? entry.rateLimit;
+}
+
+function clearRateLimit(entry) {
+  entry.rateLimit = null;
+  try { localStorage.removeItem(rateLimitKey(entry)); } catch { /* storage unavailable */ }
 }
 
 function scheduleRetry(entry, retryAt) {
@@ -311,6 +333,14 @@ function pointerAlreadyMatchesLocal(record, cachedState) {
   }
 }
 
+async function flushPendingLocalSave() {
+  const store = await import('../../store.js?v=8.37');
+  if (store.saveTimeout && typeof store.saveStateToDB === 'function') {
+    // Persist edits still in memory before a remote update replaces the state.
+    await store.saveStateToDB();
+  }
+}
+
 async function handleDelta(entry, delta) {
   if (!isActive(entry)) return;
   if (!delta.baseline) entry.listenerAttempts = 0;
@@ -333,18 +363,28 @@ async function handleDelta(entry, delta) {
       );
       if (remote?.pointer) {
         const revision = resolveVisiblePlanRevision(remote.pointer, remote.records);
-        const current = await readLocalGeneration(entry.uid, entry.generationId);
+        if (!isActive(entry)) return;
+        await flushPendingLocalSave();
+        if (!isActive(entry)) return;
+        const current = await readLocalGeneration(entry.uid, entry.generationId, {
+          includePlanningCommit: revision.removed === true,
+        });
         if (current?.state) {
           if (current.state.planejamento?.planId === revision.planId &&
             current.state.planejamento.revision === revision.revision) {
             return;
           }
-          const nextState = applyPlanRevisionToState(current.state, revision);
+          const nextState = applyPlanRevisionToState(current.state, revision, {
+            pointerCommit: remote.pointer.committedAt,
+            planningCommit: current.planningCommit,
+          });
           const applied = await applyPublishedPlanRevision({
             uid: entry.uid,
             generationId: entry.generationId,
             state: nextState,
             expectedState: current.state,
+            publishedPlan: { planId: revision.planId, revision: revision.revision,
+              removed: revision.removed === true },
           });
           if (applied !== false) {
             entry.planAttempts = 0;
@@ -363,20 +403,7 @@ async function handleDelta(entry, delta) {
     record: delta.record,
   })) return;
   if (!delta.baseline) {
-    let pendingSave = false;
-    let flushSave = null;
-    try {
-      const store = await import('../../store.js?v=8.37');
-      pendingSave = Boolean(store.saveTimeout);
-      flushSave = store.saveStateToDB;
-    } catch {
-      // A partial test double may not expose the save surface.
-    }
-    if (pendingSave && typeof flushSave === 'function') {
-      // A debounced edit is still only in memory. Persist it and create its
-      // outbox operation before a remote delta replaces the in-memory state.
-      await flushSave();
-    }
+    await flushPendingLocalSave();
     if (!isActive(entry)) return;
   }
   const outcome = await reconcileRemoteDelta(delta, {
@@ -403,6 +430,11 @@ function pauseForAuth(entry, reason) {
 }
 
 function subscribeEntry(entry) {
+  const limit = readRateLimit(entry);
+  if (limit?.until > Date.now()) {
+    scheduleListenerRecovery(entry, limit.until);
+    return null;
+  }
   const generation = ++entry.listenerGeneration;
   return entry.remoteApi.subscribeGeneration(entry.uid, entry.generationId, {
     onDelta: (delta) => {
@@ -454,16 +486,25 @@ function handleListenerError(entry, error) {
     pauseForAuth(entry, error.code);
     return;
   }
-  emitStatus(entry, 'error', {
-    reason: error?.code || 'V1_REMOTE_LISTENER_ERROR',
-    error: error?.message || 'Falha no listener remoto.',
-  });
+  if (openRateLimit(entry, error)) {
+    emitStatus(entry, 'backoff', { reason: RATE_LIMITED });
+  } else {
+    emitStatus(entry, 'error', {
+      reason: error?.code || 'V1_REMOTE_LISTENER_ERROR',
+      error: error?.message || 'Falha no listener remoto.',
+    });
+  }
   entry.listenerAttempts = (Number(entry.listenerAttempts) || 0) + 1;
+  scheduleListenerRecovery(entry, Date.now() + retryDelay(entry.listenerAttempts));
+}
+
+function scheduleListenerRecovery(entry, retryAt) {
+  const until = Math.max(retryAt, readRateLimit(entry)?.until ?? 0);
   clearTimer(entry, 'listenerTimer');
   entry.listenerTimer = setTimeout(() => {
     entry.listenerTimer = null;
     if (isActive(entry)) void restartSubscription(entry);
-  }, retryDelay(entry.listenerAttempts));
+  }, Math.min(RETRY_MAX_MS, Math.max(0, until - Date.now())));
 }
 
 async function restartSubscription(entry) {
@@ -472,7 +513,7 @@ async function restartSubscription(entry) {
   entry.unsubscribe = null;
   try {
     entry.unsubscribe = subscribeEntry(entry);
-    await triggerDrain(entry, 'listener-recovery');
+    if (entry.unsubscribe) await triggerDrain(entry, 'listener-recovery');
   } catch (error) {
     handleListenerError(entry, error);
   }
@@ -535,26 +576,52 @@ async function withExclusiveScan(entry, work) {
   return runWithIdbLease(entry, work);
 }
 
-async function drainUnderLease(entry, leaseLost) {
+async function drainUnderLease(entry, leaseLost, heads) {
   const summary = emptyResult();
   let stopReason = null;
-  const heads = await getPendingOperations(entry.uid, entry.generationId);
-  const due = heads.filter(op => !(Date.parse(op.nextAttemptAt) > Date.now()));
-  for (const candidate of due.slice(0, BATCH_LIMIT)) {
+  const limit = readRateLimit(entry);
+  if (limit?.until > Date.now()) {
+    scheduleRetry(entry, limit.until);
+    emitStatus(entry, 'backoff', { reason: RATE_LIMITED, pending: heads.length });
+    return { ...summary, pending: heads.length };
+  }
+  const due = heads.filter(op => !(Date.parse(op.nextAttemptAt) > Date.now())).slice(0, BATCH_LIMIT);
+  let paired = null;
+  for (const [index, candidate] of due.entries()) {
     if (!isActive(entry) || leaseLost()) break;
-    const operation = await claimLocalOperation(candidate);
+    if (!paired && readRateLimit(entry)?.until > Date.now()) {
+      stopReason = RATE_LIMITED;
+      break;
+    }
+    const next = due[index + 1];
+    const eligible = item => item?.status === 'pending' && item.attempts === 0 &&
+      ['eventos', 'retaFinalBlocos'].includes(item.collection);
+    const canPair = !paired && typeof entry.remoteApi.applyRemoteOperationPair === 'function' &&
+      eligible(candidate) && eligible(next) && candidate.collection === next.collection &&
+      candidate.entityKey !== next.entityKey;
+    const [operation, partner] = canPair
+      ? await claimLocalOperationPair(candidate, next.opId)
+      : [paired?.operation ?? await claimLocalOperation(candidate), null];
     if (!operation || !isActive(entry) || leaseLost()) continue;
+    if (!paired && readRateLimit(entry)?.until > Date.now()) {
+      stopReason = RATE_LIMITED;
+      break;
+    }
 
     if (operation.kind === 'reta-final-publish') {
       try {
-        const result = await publishPlanRevision(operation.data);
+        const result = await publishPlanRevision({
+          ...operation.data, uid: operation.uid, generationId: operation.generationId,
+        });
+        if (!isActive(entry) || leaseLost()) return summary;
         await completePlanPublish(operation.opId, result);
+        if (limit && readRateLimit(entry)?.until <= Date.now()) clearRateLimit(entry);
         summary.acked += 1;
       } catch (error) {
         if (!isActive(entry) || leaseLost()) return summary;
-        if (error?.code === 'RETA_FINAL_STALE') {
+        if (error?.code === 'RETA_FINAL_STALE' || error?.code === 'RETA_FINAL_OP_CONFLICT') {
           await markLocalOperationConflict(operation.opId, {
-            code: 'reta-final-stale',
+            code: error.code === 'RETA_FINAL_STALE' ? 'reta-final-stale' : 'reta-final-op-conflict',
             remoteRevision: error.remoteRevision ?? null,
             remoteRecord: null,
           });
@@ -570,6 +637,10 @@ async function drainUnderLease(entry, leaseLost) {
           return { ...summary, pending: (await getPendingOperations(entry.uid, entry.generationId)).length };
         }
         await retryOperation(operation, error?.code || error?.message || 'plan-publish-error');
+        if (openRateLimit(entry, error)) {
+          stopReason = RATE_LIMITED;
+          break;
+        }
         stopReason = error?.code || 'V1_REMOTE_TRANSIENT';
         emitStatus(entry, 'backoff', {
           reason: stopReason,
@@ -582,7 +653,29 @@ async function drainUnderLease(entry, leaseLost) {
 
     let outcome;
     try {
-      outcome = await entry.remoteApi.applyRemoteOperation(operation);
+      if (paired) {
+        outcome = paired.outcome;
+        paired = null;
+      } else {
+        if (!partner) {
+          outcome = await entry.remoteApi.applyRemoteOperation(operation);
+        } else {
+          try {
+            const [first, second] = await entry.remoteApi.applyRemoteOperationPair(operation, partner);
+            outcome = first;
+            paired = { operation: partner, outcome: second };
+          } catch (error) {
+            if (!isActive(entry) || leaseLost()) return summary;
+            await retryOperation(partner, error?.code || 'V1_REMOTE_PAIR_FAILED');
+            if (CONFLICT_CODES.has(error?.code)) {
+              throw Object.assign(new Error('O par será retomado individualmente.'), {
+                code: 'V1_REMOTE_PAIR_FAILED', cause: error,
+              });
+            }
+            throw error;
+          }
+        }
+      }
     } catch (error) {
       if (!isActive(entry) || leaseLost()) return summary;
       if (CONFLICT_CODES.has(error?.code)) {
@@ -596,6 +689,10 @@ async function drainUnderLease(entry, leaseLost) {
         return { ...summary, pending: (await getPendingOperations(entry.uid, entry.generationId)).length };
       }
       await retryOperation(operation, error?.code || error?.message || 'remote-error');
+      if (openRateLimit(entry, error)) {
+        stopReason = RATE_LIMITED;
+        break;
+      }
       stopReason = error?.code || 'V1_REMOTE_TRANSIENT';
       emitStatus(entry, 'backoff', {
         reason: stopReason,
@@ -606,6 +703,8 @@ async function drainUnderLease(entry, leaseLost) {
     }
 
     if (!isActive(entry) || leaseLost()) return summary;
+    if (limit && outcome?.acknowledged === true &&
+      readRateLimit(entry)?.until <= Date.now()) clearRateLimit(entry);
     if (outcome?.conflict) {
       const merged = await conflictOperation(entry, operation, outcome.conflict);
       if (!merged) summary.conflicts += 1;
@@ -632,7 +731,7 @@ async function drainUnderLease(entry, leaseLost) {
   summary.pending = remaining.length;
   if (remaining.length) {
     const earliest = Math.min(...remaining.map(op => Date.parse(op.nextAttemptAt) || Date.now()));
-    scheduleRetry(entry, Math.max(Date.now() + EVENT_DEBOUNCE_MS, earliest));
+    scheduleRetry(entry, Math.max(Date.now() + EVENT_DEBOUNCE_MS, earliest, readRateLimit(entry)?.until ?? 0));
   }
   if (isActive(entry)) {
     if (summary.conflicts > 0) {
@@ -664,6 +763,12 @@ async function drainOnce(entry) {
     return { ...emptyResult(), pending: await pendingCount(entry) };
   }
   const initial = await getPendingOperations(entry.uid, entry.generationId);
+  const limit = readRateLimit(entry);
+  if (limit?.until > Date.now()) {
+    scheduleRetry(entry, limit.until);
+    emitStatus(entry, 'backoff', { reason: RATE_LIMITED, pending: initial.length });
+    return { ...emptyResult(), pending: initial.length };
+  }
   if (initial.length === 0) {
     emitStatus(entry, 'synced', { acked: 0, pending: 0, conflicts: 0 });
     return emptyResult();
@@ -677,6 +782,28 @@ async function drainOnce(entry) {
     return { ...emptyResult(), pending: initial.length };
   }
 
+  const locked = await withExclusiveScan(entry, (leaseLost = () => false) =>
+    revalidateAndDrain(entry, leaseLost));
+  if (locked !== null) return locked;
+  scheduleRetry(entry, Date.now() + RETRY_BASE_MS);
+  emitStatus(entry, 'queued', { reason: 'other-tab' });
+  return { ...emptyResult(), pending: await pendingCount(entry) };
+}
+
+async function revalidateAndDrain(entry, leaseLost) {
+  const heads = await getPendingOperations(entry.uid, entry.generationId);
+  const pending = heads.length;
+  if (!isActive(entry) || leaseLost()) return emptyResult();
+  const limit = readRateLimit(entry);
+  if (limit?.until > Date.now()) {
+    scheduleRetry(entry, limit.until);
+    emitStatus(entry, 'backoff', { reason: RATE_LIMITED, pending });
+    return { ...emptyResult(), pending };
+  }
+  if (!pending) {
+    emitStatus(entry, 'synced', { acked: 0, pending: 0, conflicts: 0 });
+    return emptyResult();
+  }
   emitStatus(entry, 'syncing', { reason: entry.reason });
   const validated = await revalidateV1Generation({
     uid: entry.uid,
@@ -696,7 +823,13 @@ async function drainOnce(entry) {
   }
   if (isV1AuthFailure(validated.reason)) {
     pauseForAuth(entry, validated.reason);
-    return { ...emptyResult(), pending: initial.length };
+    return { ...emptyResult(), pending };
+  }
+  if (validated.reason === RATE_LIMITED) {
+    openRateLimit(entry, { code: RATE_LIMITED }, validated.retryAt);
+    scheduleRetry(entry, entry.rateLimit.until);
+    emitStatus(entry, 'backoff', { reason: RATE_LIMITED, pending });
+    return { ...emptyResult(), pending };
   }
   if (validated.status === 'requires-network') {
     scheduleRetry(entry, Date.now() + RETRY_BASE_MS);
@@ -710,12 +843,8 @@ async function drainOnce(entry) {
     return { ...emptyResult(), pending: await pendingCount(entry) };
   }
 
-  const locked = await withExclusiveScan(entry, (leaseLost = () => false) =>
-    drainUnderLease(entry, leaseLost));
-  if (locked !== null) return locked;
-  scheduleRetry(entry, Date.now() + RETRY_BASE_MS);
-  emitStatus(entry, 'queued', { reason: 'other-tab' });
-  return { ...emptyResult(), pending: await pendingCount(entry) };
+  // Each claim still checks the live FIFO head and conflict barrier atomically.
+  return drainUnderLease(entry, leaseLost, heads);
 }
 
 function triggerDrain(entry, reason = 'local-save') {
