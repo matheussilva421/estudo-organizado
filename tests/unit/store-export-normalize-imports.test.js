@@ -144,6 +144,40 @@ describe('store/normalize-state.js - Module integrity', () => {
     expect(recovered.state).toBeNull();
   });
 
+  it('pickRecoverableLocalState uses only a newer valid emergency envelope', () => {
+    const current = normalizeState.createLocalStateEnvelope(
+      { schemaVersion: 10, data: 'curr' },
+      { slot: 'current', savedAt: '2026-12-04T10:00:00.000Z' },
+    );
+    const newer = normalizeState.createLocalStateEnvelope(
+      { schemaVersion: 10, data: 'emergency-new' },
+      { slot: 'emergency', savedAt: '2026-12-04T10:00:01.000Z' },
+    );
+    const older = normalizeState.createLocalStateEnvelope(
+      { schemaVersion: 10, data: 'emergency-old' },
+      { slot: 'emergency', savedAt: '2026-12-04T09:59:59.000Z' },
+    );
+
+    let recovered = normalizeState.pickRecoverableLocalState({ current, emergency: newer });
+    expect(recovered.source).toBe('emergency');
+    expect(recovered.state.data).toBe('emergency-new');
+
+    recovered = normalizeState.pickRecoverableLocalState({ current, emergency: older });
+    expect(recovered.source).toBe('current');
+    expect(recovered.state.data).toBe('curr');
+
+    const corrupt = JSON.parse(JSON.stringify(newer));
+    corrupt.payload.data = 'corrupted';
+    recovered = normalizeState.pickRecoverableLocalState({ current, emergency: corrupt });
+    expect(recovered.source).toBe('current');
+
+    recovered = normalizeState.pickRecoverableLocalState({
+      current: corrupt,
+      emergency: newer,
+    });
+    expect(recovered.source).toBe('emergency');
+  });
+
   it('does not import from ../store.js', () => {
     const source = read('src/js/store/normalize-state.js');
     expect(source).not.toContain("from '../store.js'");

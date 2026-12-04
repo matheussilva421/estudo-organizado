@@ -59,10 +59,28 @@ export function isLocalStateEnvelopeValid(envelope) {
   return envelope.checksum === checksumString(envelope.payload);
 }
 
+function savedAtIsNewer(candidate, reference) {
+  const candidateTime = Date.parse(candidate);
+  const referenceTime = Date.parse(reference);
+  return Number.isFinite(candidateTime) && Number.isFinite(referenceTime) &&
+    candidateTime > referenceTime;
+}
+
 export function pickRecoverableLocalState({ current, previous, legacy, emergency } = {}) {
+  const emergencyIsEnvelope = Boolean(emergency && emergency.version === 1 && emergency.payload);
+  // The unload snapshot is the last durable copy of an edit still inside the
+  // 800 ms save debounce. Prefer it only when its timestamp is newer than the
+  // stored current envelope; a leftover snapshot must never resurrect an old
+  // state after a successful save.
+  if (emergencyIsEnvelope && isLocalStateEnvelopeValid(emergency) &&
+    (!isLocalStateEnvelopeValid(current) || savedAtIsNewer(emergency.savedAt, current.savedAt))) {
+    return { source: 'emergency', state: emergency.payload };
+  }
   if (isLocalStateEnvelopeValid(current)) return { source: 'current', state: current.payload };
   if (isLocalStateEnvelopeValid(previous)) return { source: 'previous', state: previous.payload };
   if (legacy && typeof legacy === 'object') return { source: 'legacy', state: legacy };
-  if (emergency && typeof emergency === 'object') return { source: 'emergency', state: emergency };
+  if (emergency && typeof emergency === 'object' && !emergencyIsEnvelope) {
+    return { source: 'emergency', state: emergency };
+  }
   return { source: 'empty', state: null };
 }

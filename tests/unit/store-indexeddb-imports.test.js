@@ -274,6 +274,21 @@ describe('store/indexeddb.js - falhas durante unload', () => {
         'estudo_state_emergency',
         expect.any(String)
       );
+      const emergencyCall = global.localStorage.setItem.mock.calls
+        .filter(([key]) => key === 'estudo_state_emergency').at(-1);
+      const emergencyEnvelope = JSON.parse(emergencyCall[1]);
+      expect(emergencyEnvelope).toMatchObject({ version: 1, slot: 'emergency' });
+      expect(emergencyEnvelope.savedAt).toBeTypeOf('string');
+      expect(emergencyEnvelope.payload).toBeTypeOf('object');
+      const normalize = await import('../../src/js/store/normalize-state.js');
+      const staleCurrent = normalize.createLocalStateEnvelope(
+        { schemaVersion: 12, marker: 'old' },
+        { slot: 'current', savedAt: new Date(Date.now() - 60_000).toISOString() },
+      );
+      expect(normalize.pickRecoverableLocalState({
+        current: staleCurrent,
+        emergency: emergencyEnvelope,
+      }).source).toBe('emergency');
       expect(consoleError).toHaveBeenCalledWith(
         'pagehide IndexedDB emergency save failed:',
         expect.any(Error)

@@ -443,7 +443,10 @@ window.addEventListener('pagehide', () => {
   if (saveTimeout !== null) {
     // Emergency sync save via localStorage (síncrono e confiável)
     try {
-      localStorage.setItem('estudo_state_emergency', JSON.stringify(_stateRef));
+      localStorage.setItem(
+        'estudo_state_emergency',
+        JSON.stringify(createLocalStateEnvelope(_stateRef, { slot: 'emergency' })),
+      );
     } catch (err) {
       console.error('pagehide emergency localStorage save failed:', err);
     }
@@ -460,7 +463,10 @@ window.addEventListener('beforeunload', (e) => {
   if (localSavePending) {
     // Emergency sync save via localStorage (IndexedDB is async and may not complete)
     try {
-      localStorage.setItem('estudo_state_emergency', JSON.stringify(_stateRef));
+      localStorage.setItem(
+        'estudo_state_emergency',
+        JSON.stringify(createLocalStateEnvelope(_stateRef, { slot: 'emergency' })),
+      );
     } catch (err) {
       console.error('Emergency localStorage save failed:', err);
     }
@@ -759,6 +765,13 @@ export function saveStateToDB(
         );
       }
       if (emitUserSaveStatus) emitSaveStatus('saved');
+      // The debounced state is now durable; a stale unload snapshot must not
+      // be chosen on the next boot.
+      try {
+        localStorage.removeItem('estudo_state_emergency');
+      } catch {
+        // Storage may be unavailable in private mode; the saved state is intact.
+      }
       if (_stateRef?.config?.cfLocalPersistenceError) {
         delete _stateRef.config.cfLocalPersistenceError;
       }
