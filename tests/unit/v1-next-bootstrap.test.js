@@ -160,6 +160,21 @@ afterEach(() => {
 });
 
 describe('V1 next first access bootstrap', () => {
+  it('compacts only verified evolved event gaps while preserving surviving records', async () => {
+    const { bootstrap } = await importModules();
+    const state = academicState();
+    state.eventos.push(createEvento({ id: 'removed' }), createEvento({ id: 'survivor' }));
+    const snapshot = baseline(state);
+    snapshot.records = snapshot.records.filter(record => record.key !== 'evento:removed');
+    const evolved = { verifyManifestBaseline: false };
+    expect(() => bootstrap.validateV1Baseline(snapshot, evolved)).toThrow();
+    snapshot.eventMembershipVerified = true;
+    expect(() => bootstrap.validateV1Baseline(snapshot)).toThrow();
+    const restored = bootstrap.validateV1Baseline(snapshot, evolved);
+    expect(restored.state.eventos).toEqual([state.eventos[0], state.eventos[2]]);
+    expect(snapshot.records.find(record => record.key === 'evento:survivor').path)
+      .toEqual(['eventos', 2]);
+  });
   it('initializes Firebase and T4 before waiting for the restored Auth identity', async () => {
     createDatabase();
     const { local, bootstrap } = await importModules();

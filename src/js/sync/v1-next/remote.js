@@ -816,10 +816,34 @@ export async function fetchGenerationRecords(uid, generationId) {
       fail('V1_REMOTE_RECEIPT_MISMATCH', 'Recibo não corresponde ao registro materializado.');
     }
   }
+  // Reconcile event membership against the migration count and every durable
+  // event receipt before allowing the reader to compact obsolete array slots.
+  let expectedEvents = generation.manifest.counts.byCollection.eventos;
+  let deletedEvents = 0;
+  for (const receipt of receipts.values()) {
+    if (receipt.collection !== 'eventos') continue;
+    if (receipt.baseRevision === 0) expectedEvents++;
+    if (receipt.deleted) {
+      expectedEvents--;
+      deletedEvents++;
+    }
+  }
+  const eventDocuments = snapshots.find(([name]) => name === 'eventos')[1].docs;
+  const removedEvents = eventDocuments.map(doc => doc.data()).filter(record => record.deleted);
+  const eventMembershipVerified = removedEvents.length > 0 &&
+    removedEvents.length === deletedEvents &&
+    eventDocuments.length - deletedEvents === expectedEvents &&
+    removedEvents.every(record => {
+      const receipt = receipts.get(record.opId);
+      return receipt?.deleted && receipt.entityId === record.entityId &&
+        receipt.collection === 'eventos' && receipt.revision === record.revision &&
+        receipt.opDigest === record.opDigest;
+    });
   return {
     generationId,
     manifest: generation.manifest,
     records,
+    eventMembershipVerified,
     entityMeta,
     receiptEvidence: { receipts: receipts.size, liveRecords: records.length },
     planRevision: {

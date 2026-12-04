@@ -105,7 +105,7 @@ function entityRecord(op) {
     opId: op.opId,
     opDigest: op.opDigest,
     deleted: op.action === 'delete',
-    data: op.dataText,
+    data: op.action === 'delete' ? null : op.dataText,
     updatedAt: serverTimestamp(),
   };
 }
@@ -537,6 +537,16 @@ describe('V1 remote baseline and listeners', () => {
     await expect(fetchGenerationRecords(UID, GENERATION)).rejects.toMatchObject({
       code: 'V1_REMOTE_RECEIPT_MISMATCH',
     });
+  });
+
+  it('requires the matching deletion receipt to verify event membership', async () => {
+    const deletion = operation({ opId: 'deleted_event', action: 'delete', baseRevision: 1 });
+    await pair(deletion);
+    await activate({ counts: { ...EMPTY_COUNTS, eventos: 1 } });
+    wire(ownerDb, { reads: 0, writes: 0 });
+    expect((await fetchGenerationRecords(UID, GENERATION)).eventMembershipVerified).toBe(true);
+    await asAdmin(db => deleteDoc(receiptRef(db, deletion)));
+    expect((await fetchGenerationRecords(UID, GENERATION)).eventMembershipVerified).toBe(false);
   });
 
   it('reads back all T1 records and fails closed on absent or mismatched manifest data', async () => {

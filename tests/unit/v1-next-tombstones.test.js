@@ -308,13 +308,18 @@ describe('V1 terminal tombstones', () => {
       generationId: GENERATION,
       nextState: createBaseState({
         schemaVersion: 12,
-        eventos: [createEvento({ id: EVENT_ID, titulo: 'Stale UI' })],
+        eventos: [
+          createEvento({ id: EVENT_ID, titulo: 'Stale UI' }),
+          createEvento({ id: 'surviving_event' }),
+        ],
       }),
     });
     expect((await local.readLocalGeneration(UID, GENERATION)).state.eventos
       .some((event) => event.id === EVENT_ID)).toBe(false);
-    expect((await local.getPendingOperations(UID, GENERATION))
-      .some((operation) => operation.entityId === EVENT_ID)).toBe(false);
+    const operations = await local.getPendingOperations(UID, GENERATION);
+    expect(operations.some(operation => operation.entityId === EVENT_ID)).toBe(false);
+    expect(operations.find(operation => operation.entityId === 'surviving_event')?.path)
+      .toEqual(['eventos', 0]);
     expect(await local.listLocalConflicts(UID, GENERATION)).toEqual([
       expect.objectContaining({ entityId: EVENT_ID, status: 'open' }),
     ]);

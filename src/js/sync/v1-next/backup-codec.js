@@ -162,8 +162,11 @@ function validateTree(tree) {
   function entities(items, path) {
     const ids = new Set();
     items.forEach((item, i) => {
-      if (!isObject(item) || !['string', 'number'].includes(typeof item.id) ||
-        item.id === '' || ids.has(String(item.id))) fail([...path, i], 'missing or duplicate entity id');
+      if (!isObject(item)) fail([...path, i], 'missing or invalid entity record');
+      if (!['string', 'number'].includes(typeof item.id) || item.id === '') {
+        fail([...path, i], 'missing or invalid entity id');
+      }
+      if (ids.has(String(item.id))) fail([...path, i], 'duplicate entity id');
       ids.add(String(item.id));
     });
   }

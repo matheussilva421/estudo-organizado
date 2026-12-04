@@ -414,7 +414,7 @@ export function prepareLocalCommit({
   const previousRecords = previousState ? recordMap(previousState).records : new Map();
   const baseRecords = changeBaseState ? recordMap(changeBaseState).records : previousRecords;
   const sanitized = sanitizeState(nextState);
-  const nextRecords = sanitized.records;
+  let nextRecords = sanitized.records;
   const allPending = Array.isArray(pendingOperations) ? pendingOperations : [];
   const pending = allPending
     .filter((operation) => operation?.uid === uid && operation?.generationId === generationId);
@@ -457,10 +457,11 @@ export function prepareLocalCommit({
   for (const [entityKey, record] of tombstoneCandidates) {
     const meta = metaByKey.get(entityKey);
     removeRecordFromState(sanitized.state, record.path);
-    nextRecords.delete(entityKey);
     tombstonedKeys.add(entityKey);
     tombstonedAttempts.push({ entityKey, record, meta });
   }
+  // Removing an array entry changes both the root slots and sibling paths.
+  if (tombstoneCandidates.length) nextRecords = recordMap(sanitized.state).records;
 
   const changes = new Map();
   for (const [entityKey, record] of baseRecords) {

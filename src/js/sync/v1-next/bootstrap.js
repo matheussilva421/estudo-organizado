@@ -68,7 +68,7 @@ function onlineByDefault() {
 }
 
 /** Validate one generated baseline and reconstruct the academic T1 state. */
-export function validateV1Baseline({ generationId, manifest, records } = {},
+export function validateV1Baseline({ generationId, manifest, records, eventMembershipVerified } = {},
   { verifyManifestBaseline = true } = {}) {
   if (typeof generationId !== 'string' || !TOKEN.test(generationId)) {
     throw new TypeError('Invalid V1 baseline generation');
@@ -91,6 +91,21 @@ export function validateV1Baseline({ generationId, manifest, records } = {},
     grouped[collection].push(clone(item));
   }
 
+  const slots = grouped.meta.find(record => record.key === 'meta:$root')?.data?.eventos;
+  if (!verifyManifestBaseline && eventMembershipVerified === true && Array.isArray(slots) &&
+    slots.length > grouped.eventos.length && slots.every(value => value === null)) {
+    const positions = new Set();
+    for (const event of grouped.eventos) {
+      const path = event.path;
+      if (!Array.isArray(path) || path.length !== 2 || path[0] !== 'eventos' ||
+        !Number.isSafeInteger(path[1]) || path[1] < 0 || path[1] >= slots.length ||
+        positions.has(path[1])) throw new TypeError('Invalid V1 event position');
+      positions.add(path[1]);
+    }
+    grouped.eventos.sort((a, b) => a.path[1] - b.path[1]);
+    grouped.eventos.forEach((event, index) => { event.path[1] = index; });
+    slots.length = grouped.eventos.length;
+  }
   const state = reconstituteBackupV12(grouped);
   const checked = convertBackupV12(state);
   if (verifyManifestBaseline &&
