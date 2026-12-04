@@ -446,7 +446,16 @@ describe('V1 remote Firestore transactions', () => {
     const deleted = operation({ opId: 'delete', baseRevision: 1, action: 'delete' });
     await applyRemoteOperation(deleted);
     const revive = await applyRemoteOperation(operation({ opId: 'revive', baseRevision: 2 }));
-    expect(revive).toMatchObject({ acknowledged: false, conflict: { remoteDeleted: true } });
+    const repeatedDelete = await applyRemoteOperation(operation({
+      opId: 'repeat_delete', baseRevision: 1, action: 'delete',
+    }));
+    for (const result of [revive, repeatedDelete]) {
+      expect(result).toMatchObject({
+        acknowledged: false, conflict: { code: 'tombstone', remoteDeleted: true },
+      });
+      expect(result).not.toHaveProperty('receipt');
+    }
+    expect(await operationCount()).toBe(2);
     expect((await read(`${ROOT}/eventos/${encodeDocId('evento:e1')}`)).deleted).toBe(true);
 
     await asAdmin(db => deleteDoc(entityRef(db, operation({ opId: 'gone' }))));

@@ -15,7 +15,7 @@ import { RATE_LIMITED, readPersistedRateLimit } from './v1-next/rate-limit.js';
 
 // The version baked at write time. Each APP_VERSION bump should also touch
 // this constant so the log surfaces the JS module version actually loaded.
-const DIAGNOSTIC_BUILD_VERSION = '10.18';
+const DIAGNOSTIC_BUILD_VERSION = '10.19';
 const SAFE_CONFLICT_COLLECTIONS = ['editais', 'disciplinas', 'eventos', 'habitos', 'retaFinalBlocos', 'meta', 'tombstones'];
 const SAFE_CONFLICT_REASONS = ['revision', 'local-stale', 'tombstone', 'reta-final-stale', 'reta-final-op-conflict'];
 
@@ -93,12 +93,28 @@ export async function buildSyncDiagnostic() {
     }
     try {
       const groups = new Map();
+      const planBlocks = state.planejamento?.tipo === 'reta_final'
+        ? state.planejamento.retaFinal?.blocos : null;
+      const activeBlockIds = new Set((planBlocks || []).map(block => String(block.id)));
+      const activeEventIds = new Set((state.eventos || [])
+        .filter(event => activeBlockIds.has(String(event.rfBlocoId)))
+        .map(event => String(event.id)));
       for (const item of await listLocalConflicts(uid, generationId)) {
         if (item.status === 'resolved') continue;
         const collection = SAFE_CONFLICT_COLLECTIONS.includes(item.collection) ? item.collection : 'other';
         const reason = SAFE_CONFLICT_REASONS.includes(item.reason) ? item.reason : 'other';
-        const key = collection + ':' + reason;
-        if (!groups.has(key)) groups.set(key, { collection, reason, count: 0 });
+        let action = 'unknown';
+        if (item.localVersion?.deleted === true) action = 'delete';
+        else if (item.localVersion?.deleted === false && Number.isSafeInteger(item.base) && item.base >= 0) {
+          action = item.base === 0 ? 'create' : 'update';
+        }
+        let activePlan = 'unknown';
+        if (Array.isArray(planBlocks) && typeof item.entityId === 'string') {
+          if (collection === 'retaFinalBlocos') activePlan = activeBlockIds.has(item.entityId) ? 'present' : 'absent';
+          if (collection === 'eventos') activePlan = activeEventIds.has(item.entityId) ? 'present' : 'absent';
+        }
+        const key = collection + ':' + reason + ':' + action + ':' + activePlan;
+        if (!groups.has(key)) groups.set(key, { collection, reason, action, activePlan, count: 0 });
         groups.get(key).count += 1;
       }
       firestore.conflictGroups = [...groups.values()];
