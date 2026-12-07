@@ -1,8 +1,9 @@
 // =============================================
 // RETA FINAL — REBUILD PURO DE EVENTOS AUTOMÁTICOS
 // Consome blocos já projetados pelo wrapper. Não lê estado, catálogo, relógio,
-// DOM, rede ou store; identidade é fornecida por makeId.
+// DOM, rede ou store; identidade é fornecida pelo chamador ou derivada do plano.
 // =============================================
+import { deriveRetaFinalEventId } from './reta-final-core.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -107,10 +108,10 @@ function manualEventNotes(event) {
  *
  * @param {object} plan plano `reta_final`
  * @param {object[]} events eventos atuais
- * @param {{ today: string, makeId: () => string }} options dependências determinísticas
+ * @param {{ today: string, makeId: () => string, makeEventId?: (plan: object, block: object) => string }} options identidade determinística
  * @returns {{ events: object[], changed: boolean, diagnostics: object }}
  */
-export function rebuildRetaFinalAutoEvents(plan, events, { today, makeId, now } = {}) {
+export function rebuildRetaFinalAutoEvents(plan, events, { today, makeId, makeEventId, now } = {}) {
   const sourceEvents = Array.isArray(events) ? events : [];
   const diagnostics = { removed: [], created: [], skipped: [] };
   let updated = 0;
@@ -205,7 +206,7 @@ export function rebuildRetaFinalAutoEvents(plan, events, { today, makeId, now } 
   const created = [];
   for (const block of blocks) {
     if (!isSchedulable(block, today) || retainedBlockIds.has(block.id)) continue;
-    if (typeof makeId !== 'function') {
+    if (!plan?.planId && typeof makeId !== 'function') {
       diagnostics.skipped.push({
         blocoId: block.id,
         reason: 'make_id_ausente'
@@ -213,7 +214,11 @@ export function rebuildRetaFinalAutoEvents(plan, events, { today, makeId, now } 
       continue;
     }
 
-    const id = makeId();
+    const id = plan?.planId
+      ? (typeof makeEventId === 'function'
+        ? makeEventId(plan, block)
+        : deriveRetaFinalEventId({ planId: plan.planId, blockId: block.id }))
+      : `autorf_${makeId()}`;
     if (typeof id !== 'string' || !id) {
       diagnostics.skipped.push({
         blocoId: block.id,
@@ -224,7 +229,7 @@ export function rebuildRetaFinalAutoEvents(plan, events, { today, makeId, now } 
 
     const primeiroTopico = (block.topicos || [])[0] || null;
     const event = {
-      id: 'autorf_' + id,
+      id,
       titulo: '',
       data: effectiveDate(block),
       duracao: Math.max(0, Math.round(Number(block.minutos) || 0)),

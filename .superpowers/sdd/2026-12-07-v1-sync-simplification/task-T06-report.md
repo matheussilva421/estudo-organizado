@@ -30,3 +30,14 @@
 - Branch `codex/v1-sync-simplification`; mudanças sobre o commit T06 local anterior, sem modificar o checkout principal.
 - Sem artefatos volumosos, banco copiado, temporários removidos ou dados alterados.
 - Commit local: `fix(sync): isolate reta final publication staging`. O hook aceito atualizou o cache de 10.28 para 10.29.
+
+## Correção T06 — round 2
+
+- O fluxo real de `ensureRetaFinalBlocoEvento` agora passa `planId` e `bloco.id` para `deriveRetaFinalEventId`; o ID legado via `uid()` continua quando não há `planId`. O teste do call site valida o mesmo ID após reconstruir/recarregar o estado.
+- `firestore.rules` reconhece `publicationStaging` na allowlist e restringe staging do namespace simple ao proprietário e à geração ativa indicada por `v1SimpleControl/current` (`schemaVersion: 1`, `generationId`, `state: active`). Manifesto e estágio têm chaves e limites próprios. A regra é candidata local e não foi publicada.
+- O scaffold Emulator carrega `firestore.rules`, semeia controle sintético ativo e verifica rejeição de staging malformado, geração inativa e outro usuário.
+- PASS `npm run test:unit -- tests/unit/simple-reta-final.test.js tests/unit/reta-final-start-timer.test.js`: 2 arquivos, 23/23.
+- **NOT_RUN Emulator/Rules** `npm run test:rules -- tests/emulator/simple-reta-final.test.js`: Vitest marcou 1 teste como skipped porque `FIRESTORE_EMULATOR_HOST` não está configurado; portanto a sintaxe/avaliação das Rules candidatas ainda não foi exercitada pelo Emulator.
+- `git diff --check` e commit local desta correção registrados após a validação final.
+- Hook de pre-commit aceito: bump automático do cache 10.29 → 10.30, incluído no commit.
+- Limitação: a regra candidata pressupõe o documento `v1SimpleControl/current` no formato usado pelo scaffold; não foi validado contra backend nem Rules publicadas.

@@ -6,6 +6,7 @@
 // cycle-progress.js — consumido por logic/reta-final.js e pelo merge de sync
 // (sync-center.js), por isso este módulo não pode importar state/app.
 // =============================================
+import { sha256Utf8 } from '../sync/v1-next/sha256.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // Texto importado é preservado integralmente até 10.000 caracteres por bloco.
@@ -34,6 +35,15 @@ export function normalizeNameKey(name) {
 }
 
 export const MAX_RETA_FINAL_BLOCKS = 256;
+
+/** Stable ID for a calendar event derived from one plan block. */
+export function deriveRetaFinalEventId({ planId, blockId } = {}) {
+  if (typeof planId !== 'string' || !planId.trim() ||
+    typeof blockId !== 'string' || !blockId.trim()) {
+    throw new TypeError('A planId and blockId are required to derive a Reta Final event ID.');
+  }
+  return `autorf_${sha256Utf8(JSON.stringify([planId, blockId]))}`;
+}
 
 function isPositiveInt(value) {
   return Number.isInteger(value) && value > 0;

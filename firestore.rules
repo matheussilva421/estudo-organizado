@@ -509,14 +509,15 @@ service cloud.firestore {
           && manifest.schemaVersion == 1 && manifest.generationId == generation && manifest.state == 'active';
       }
       function knownCollection(c) {
-        return c in ['editais', 'disciplinas', 'eventos', 'habitos', 'retaFinalBlocos', 'meta', 'tombstones'];
+        return c in ['editais', 'disciplinas', 'eventos', 'habitos', 'retaFinalBlocos', 'meta', 'tombstones', 'publicationStaging'];
       }
       function typeMatches(c, t) {
         return t is string && t.toUtf8().size() <= 128 && (
           (c == 'editais' && t == 'edital') || (c == 'disciplinas' && t == 'disciplina')
           || (c == 'eventos' && t == 'evento') || (c == 'retaFinalBlocos' && t == 'retaFinalBloco')
           || (c == 'meta' && t == 'meta') || (c == 'habitos' && t.matches('habito[.][^:]+'))
-          || (c == 'tombstones' && t.matches('tombstone[.](syncTombstones|config[.]entityTombstones)[.][^:]+')));
+          || (c == 'tombstones' && t.matches('tombstone[.](syncTombstones|config[.]entityTombstones)[.][^:]+'))
+          || (c == 'publicationStaging' && t == 'retaFinalPublicationStage'));
       }
       function token(s) {
         return s is string && s.matches('[A-Za-z0-9][A-Za-z0-9_-]{0,127}');
@@ -573,6 +574,65 @@ service cloud.firestore {
         allow create: if owns(uid) && active() && request.resource.data.opId == op && token(op)
           && typeMatches(request.resource.data.collection, request.resource.data.entityType)
           && entityAdvanced(request.resource.data);
+      }
+    }
+
+    // Candidate namespace for the simple domain repository. Publication
+    // staging is private to the owner and readable only for the active
+    // generation; its document shape is constrained separately from domain
+    // entities so it cannot be projected as application state.
+    match /users/{uid}/v1SimpleNamespaces/{generation} {
+      function activeSimpleGeneration() {
+        let control = /databases/$(database)/documents/users/$(uid)/v1SimpleControl/current;
+        return owns(uid) && exists(control)
+          && get(control).data.schemaVersion == 1
+          && get(control).data.generationId == generation
+          && get(control).data.state == 'active';
+      }
+      function knownCollection(c) {
+        return c in ['editais', 'disciplinas', 'eventos', 'habitos', 'retaFinalBlocos',
+          'meta', 'tombstones', 'publicationStaging'];
+      }
+      function publicationId(value) {
+        return value is string && value.matches('rfpub_[0-9a-f]{64}');
+      }
+      function validPublicationStaging(id, data) {
+        return data is map && publicationId(data.publicationId)
+          && data.planId is string && data.planId.size() > 0 && data.planId.size() <= 750
+          && data.revision is int && data.revision > 0
+          && (data.contract == 'simple.reta-final-publication-stage.v1'
+            ? data.keys().hasOnly(['contract', 'publicationId', 'planId', 'revision', 'index',
+                'blockIds', 'blocks', 'digest'])
+              && data.keys().hasAll(['index', 'blockIds', 'blocks', 'digest'])
+              && data.index is int && data.index >= 0 && data.index <= 255
+              && id.matches('retaFinalPublication:rfpub_[0-9a-f]{64}:stage:[0-9]{1,3}')
+              && data.blocks is list && data.blocks.size() > 0 && data.blocks.size() <= 128
+              && data.blockIds is list && data.blockIds.size() == data.blocks.size()
+              && data.digest is string && data.digest.matches('[0-9a-f]{64}')
+            : data.contract == 'simple.reta-final-publication.v1'
+              && data.keys().hasOnly(['contract', 'publicationId', 'planId', 'revision', 'intentId',
+                'stages', 'blockCount', 'blockIds', 'blockDigest'])
+              && data.keys().hasAll(['intentId', 'stages', 'blockCount', 'blockIds', 'blockDigest'])
+              && id == 'retaFinalPublication:' + data.publicationId + ':manifest'
+              && data.intentId is string && data.intentId.size() > 0 && data.intentId.size() <= 750
+              && data.blockCount is int && data.blockCount >= 0 && data.blockCount <= 256
+              && data.blockIds is list && data.blockIds.size() == data.blockCount
+              && data.blockDigest is string && data.blockDigest.matches('[0-9a-f]{64}')
+              && data.stages is list && data.stages.size() <= 256);
+      }
+
+      match /{kind}/{id} {
+        allow read: if activeSimpleGeneration() && knownCollection(kind) && (
+          kind == 'publicationStaging'
+            ? validPublicationStaging(id, resource.data)
+            : true);
+        allow create, update: if activeSimpleGeneration() && knownCollection(kind) && (
+          kind == 'publicationStaging'
+            ? validPublicationStaging(id, request.resource.data)
+              && (request.method != 'update' || request.resource.data == resource.data)
+            : true);
+        allow delete: if activeSimpleGeneration() && knownCollection(kind) && (
+          kind == 'publicationStaging' ? validPublicationStaging(id, resource.data) : true);
       }
     }
 

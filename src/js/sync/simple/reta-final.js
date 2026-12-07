@@ -2,6 +2,8 @@ import { normalizeStateRecords } from './domain-commands.js';
 import { MAX_RETA_FINAL_BLOCKS, validateRetaFinalPayload } from '../../logic/reta-final-core.js';
 import { validateRetaFinalPortable } from '../../logic/reta-final-portable.js';
 import { sha256Utf8 } from '../v1-next/sha256.js';
+import { deriveRetaFinalEventId } from '../../logic/reta-final-core.js';
+export { deriveRetaFinalEventId } from '../../logic/reta-final-core.js';
 
 const MAX_BATCH_WRITES = 500;
 const MAX_BATCH_BYTES = 9 * 1024 * 1024;
@@ -19,15 +21,6 @@ function canonical(value) {
 function digest(value) { return sha256Utf8(canonical(value)); }
 function stableId(prefix, value) { return `${prefix}_${digest(value)}`; }
 function sameValue(left, right) { return canonical(left) === canonical(right); }
-
-/** Stable identity for one derived calendar event in the simple Reta Final model. */
-export function deriveRetaFinalEventId({ planId, blockId } = {}) {
-  if (typeof planId !== 'string' || !planId.trim() ||
-    typeof blockId !== 'string' || !blockId.trim()) {
-    throw new TypeError('A planId and blockId are required to derive a Reta Final event ID.');
-  }
-  return `autorf_${digest([planId, blockId])}`;
-}
 
 function isCivilDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;

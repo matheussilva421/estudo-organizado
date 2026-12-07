@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
+import { assertFails, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import { collection, doc, getDoc, setDoc, writeBatch } from 'firebase/firestore';
+import { readFile } from 'node:fs/promises';
 import { createSimpleRepository } from '../../src/js/sync/simple/repository.js';
 import { buildPlanCommand } from '../../src/js/sync/simple/reta-final.js';
 import { normalizeStateRecords } from '../../src/js/sync/simple/domain-commands.js';
@@ -62,17 +63,6 @@ function repository(db, uid) {
   });
 }
 
-const rules = `rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /users/{uid}/v1SimpleNamespaces/{generation}/{kind}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == uid
-        && generation == 'synthetic-generation'
-        && kind in ['meta', 'retaFinalBlocos', 'eventos', 'publicationStaging'];
-    }
-  }
-}`;
-
 beforeAll(async () => {
   if (!emulatorAvailable) return;
   environment = await initializeTestEnvironment({
@@ -80,7 +70,7 @@ beforeAll(async () => {
     firestore: {
       host: emulatorHost.slice(0, separator),
       port: Number(emulatorHost.slice(separator + 1)),
-      rules,
+      rules: await readFile('firestore.rules', 'utf8'),
     },
   });
 });
@@ -99,6 +89,23 @@ describe('simple Reta Final against Firestore Emulator rules', () => {
     const firstRepository = repository(firstDb, uid);
     const scope = { uid, generation: 'synthetic-generation' };
     const path = (kind, id) => doc(secondDb, 'users', uid, 'v1SimpleNamespaces', scope.generation, kind, id);
+    await environment.withSecurityRulesDisabled(async context => {
+      await setDoc(doc(context.firestore(), 'users', uid, 'v1SimpleControl', 'current'), {
+        schemaVersion: 1, generationId: scope.generation, state: 'active',
+      });
+    });
+    await assertFails(setDoc(path('publicationStaging', 'malformed-stage'), {
+      contract: 'simple.reta-final-publication-stage.v1', publicationId: 'not-a-stable-id',
+    }));
+    const validStage = {
+      contract: 'simple.reta-final-publication-stage.v1',
+      publicationId: `rfpub_${'a'.repeat(64)}`, planId: 'plan-rules', revision: 1, index: 0,
+      blockIds: ['block-rules'], blocks: [{ id: 'block-rules' }], digest: 'b'.repeat(64),
+    };
+    await assertFails(setDoc(doc(secondDb, 'users', uid, 'v1SimpleNamespaces', 'inactive-generation',
+      'publicationStaging', `retaFinalPublication:${validStage.publicationId}:stage:0`), validStage));
+    await assertFails(setDoc(doc(secondDb, 'users', 'other-user', 'v1SimpleNamespaces', scope.generation,
+      'publicationStaging', `retaFinalPublication:${validStage.publicationId}:stage:0`), validStage));
     const emptyProjection = plan => ({
       complete: true,
       data: normalizeStateRecords(plan ? { planejamento: plan } : {}),

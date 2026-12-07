@@ -20,6 +20,7 @@ import { applyTopicosToEvent, buildTopicosFromRetaFinalBloco } from '../registro
 export { resolveRetaFinalCatalog } from './reta-final-catalog.js';
 import {
   buildRetaFinalEventTitle,
+  deriveRetaFinalEventId,
   matchRetaFinalToEditais,
   normalizeNameKey,
   reconcileRetaFinalWithEvents,
@@ -194,7 +195,12 @@ export function syncRetaFinalToEventos() {
   const rebuild = rebuildRetaFinalAutoEvents(
     { ...plan, retaFinal: { ...retaFinal, blocos: blocksForEvents } },
     state.eventos,
-    { today, makeId: () => uid(), now: new Date().toISOString() }
+    {
+      today,
+      makeId: () => uid(),
+      makeEventId: plan.planId ? (_plan, bloco) => deriveRetaFinalEventId({ planId: plan.planId, blockId: bloco.id }) : undefined,
+      now: new Date().toISOString()
+    }
   );
   const carriedNotes = carryRemovedAutoNotesToBlocks(
     retaFinal.blocos,

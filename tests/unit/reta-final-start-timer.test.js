@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadAppModules } from '../helpers/module-loader.js';
+import { deriveRetaFinalEventId } from '../../src/js/sync/simple/reta-final.js';
 import {
   createBaseState,
   createEvento,
@@ -139,6 +140,21 @@ describe('ensureRetaFinalBlocoEvento', () => {
     expect(ev.rfBlocoId).toBe('rf_1');
     expect(ev.status).toBe('agendado');
     expect(store.state.eventos.filter((e) => e.rfBlocoId === 'rf_1')).toHaveLength(1);
+  });
+
+  it('usa ID determinístico planId+blocoId no call site e após reload', () => {
+    const options = { planOverrides: { planId: 'plan-stable' } };
+    store.setState(buildState(options));
+    logic.invalidateDiscCache();
+    const first = retaFinalMod.ensureRetaFinalBlocoEvento('rf_1');
+
+    store.setState(buildState(options));
+    logic.invalidateDiscCache();
+    const afterReload = retaFinalMod.ensureRetaFinalBlocoEvento('rf_1');
+
+    expect(first.id).toBe(deriveRetaFinalEventId({ planId: 'plan-stable', blockId: 'rf_1' }));
+    expect(afterReload.id).toBe(first.id);
+    expect(store.state.eventos.filter(event => event.rfBlocoId === 'rf_1')).toHaveLength(1);
   });
 
   it('bloco atrasado é rolado para hoje e ganha evento', () => {
