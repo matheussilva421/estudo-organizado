@@ -139,6 +139,42 @@ describe('simple sync projection', () => {
     expect(() => captureConsistentState(projection)).toThrow(/complete|completude/i);
   });
 
+  it('error_then_unknown_metadata_keeps_capture_blocked_until_server_recovery', () => {
+    let projection = createProjection({ scope, expectedKinds });
+    projection = applyDelta(projection, delta('eventos', [], {
+      fromCache: false,
+      hasPendingWrites: false,
+    })).projection;
+    projection = applyDelta(projection, delta('editais', [], {
+      fromCache: false,
+      hasPendingWrites: false,
+    })).projection;
+    expect(getCompleteness(projection).complete).toBe(true);
+
+    projection = applyDelta(projection, delta('eventos', [], null, {
+      error: new Error('listener disconnected'),
+    })).projection;
+    const unknown = applyDelta(projection, delta('eventos', [], {
+      fromCache: null,
+      hasPendingWrites: false,
+    }));
+
+    expect(unknown.completeness.complete).toBe(false);
+    expect(() => captureConsistentState(unknown.projection)).toThrow(/complete|completude/i);
+
+    projection = applyDelta(unknown.projection, delta('eventos', [], {
+      fromCache: false,
+      hasPendingWrites: false,
+    })).projection;
+    expect(getCompleteness(projection).complete).toBe(false);
+    projection = applyDelta(projection, delta('editais', [], {
+      fromCache: false,
+      hasPendingWrites: false,
+    })).projection;
+    expect(getCompleteness(projection).complete).toBe(true);
+    expect(captureConsistentState(projection).completeness.source).toBe('server');
+  });
+
   it('adapter_preserves_local_ui_and_operational_state_without_mutation', () => {
     const projection = createProjection({
       scope,

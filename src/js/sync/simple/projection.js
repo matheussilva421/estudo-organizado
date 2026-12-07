@@ -167,6 +167,10 @@ export function applyDelta(projection, delta) {
   let nextPending = pendingByKind;
   let nextErrors = errorsByKind;
   if (delta.error) {
+    nextServerSeen = Object.fromEntries(projection.expectedKinds.map(expectedKind => [
+      expectedKind,
+      false,
+    ]));
     nextErrors = { ...errorsByKind, [kind]: true };
   } else {
     if (delta.metadata?.fromCache === false && !serverSeen[kind]) {
@@ -178,7 +182,14 @@ export function applyDelta(projection, delta) {
     if (pendingByKind[kind] !== hasPendingWrites) {
       nextPending = { ...pendingByKind, [kind]: hasPendingWrites };
     }
-    if (errorsByKind[kind]) nextErrors = { ...errorsByKind, [kind]: false };
+    const recoveredAllKinds = projection.expectedKinds.every(expectedKind =>
+      nextServerSeen[expectedKind] && !nextPending[expectedKind]);
+    if (recoveredAllKinds && Object.values(nextErrors).some(Boolean)) {
+      nextErrors = Object.fromEntries(projection.expectedKinds.map(expectedKind => [
+        expectedKind,
+        false,
+      ]));
+    }
   }
 
   const changed = kindChanged || cacheBaselineChecked !== projection.cacheBaselineChecked ||

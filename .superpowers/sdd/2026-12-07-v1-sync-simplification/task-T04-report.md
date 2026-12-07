@@ -24,9 +24,21 @@ O baseline offline só comprova completude depois que cada kind esperado entrega
 
 O pre-commit aplicou o bump automático de cache de `10.23` para `10.24`, atualizado em `src/index.html`, `src/sw.js`, `src/js/sync/sync-diagnostic.js` e `tests/unit/css-architecture.test.js`. Essas mudanças foram aceitas e incluídas no commit; nenhum teste adicional do hook foi executado.
 
+## Correção T04 — round 1/5
+
+- **P1 RED:** adicionado `error_then_unknown_metadata_keeps_capture_blocked_until_server_recovery`; falhou antes da correção porque `error → fromCache:null` devolvia `complete: true`.
+- **P1 GREEN:** erro invalida a prova de servidor de todos os kinds esperados e permanece registrado através de metadados desconhecidos/cache. A prova só se recompõe quando todos os kinds entregam snapshots de servidor sem pendências; a captura fica recusada até então.
+- **Unit focado:** `npm run test:unit -- tests/unit/simple-projection.test.js` — PASS, 10/10.
+- **Regressão focada:** `npm run test:unit -- tests/unit/simple-projection.test.js tests/unit/simple-repository.test.js tests/unit/simple-session.test.js` — PASS, 3 arquivos, 34/34.
+- **E2E:** spec reescrito para três `BrowserContext`s Playwright separados, com transporte sintético compartilhado: dois clientes convergem por delta próprio pendente/ACK e delta externo, exercitam first access sem cache e baseline/cache parcial offline, e o terceiro UID fica isolado. **NOT_RUN** nesta máquina: o executável configurado (`C:\Users\slvma\AppData\Local\Packages\openai.codex_2p2nqsd0c76g0\AC\#!sandbox.{712b6dc2-d4a0-4e26-a956-c7d9542acb3e}\ms-playwright\chromium-1255\chrome-win64\chrome.exe`) não existe. O spec verifica o caminho e faz skip explícito; não houve instalação/download do Chromium.
+- **Diff/sintaxe:** `git diff --check` — PASS; `node --check tests/e2e/simple-multidevice.spec.js` — PASS. A tentativa Playwright foi interrompida antes de obter resultado por Chromium ausente; portanto permanece **NOT_RUN**, não PASS.
+- **E2E de round 1:** **NOT_RUN**; caminho Chromium verificado com `Test-Path` retornou `False`. Não foi aguardada nova instalação ou execução de browser.
+- **Commit da correção:** `5d1b8848 fix(sync): retain incomplete state after listener errors` (local, sem push).
+- **Hook de round 1:** aplicou bump automático de cache `10.24` → `10.25` em `src/index.html`, `src/sw.js`, `src/js/sync/sync-diagnostic.js` e `tests/unit/css-architecture.test.js`; alterações incluídas no commit. `git diff HEAD^ HEAD --check` — PASS.
+
 ## Limitações e autocorreção
 
-- E2E browser continua sem execução por ausência do Chromium local.
+- E2E browser continua sem execução por ausência do Chromium local; cobertura sintética está preparada em contextos de navegador independentes para ambiente com Chromium.
 - `toViewState` só adapta coleções de topo que já são arrays no estado local; semântica de domínio, transformações aninhadas e eventos derivados permanecem para T05.
 - A prova de baseline é evidência fornecida explicitamente pelo chamador e validada contra snapshots de cache; criar/persistir esse manifesto fora da projeção não faz parte de T04.
 - Revisão técnica local: escopo UID/geração validado em cada delta; dados entrantes e capturados são copiados; metadados sem `docChanges` não alteram domínio; operações não fazem I/O nem escrevem no repositório; erro ou `fromCache: null` não transforma ausência em vazio.
