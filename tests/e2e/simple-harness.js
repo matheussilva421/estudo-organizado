@@ -287,6 +287,8 @@ export async function installNetworkGuard(pageOrContext, blockedRequests, guarde
     await route.abort('blockedbyclient');
   };
   await context.route('**/*', handler);
+  const webSocketRouteState = { active: true };
+  const webSocketMatcher = () => webSocketRouteState.active;
   const webSocketHandler = async webSocket => {
     const value = webSocket.url();
     if (isLoopbackWebSocketEndpoint(value)) {
@@ -301,8 +303,29 @@ export async function installNetworkGuard(pageOrContext, blockedRequests, guarde
     }
     await webSocket.close({ code: 1008, reason: 'Non-loopback WebSocket blocked by simple harness' });
   };
-  await context.routeWebSocket('**/*', webSocketHandler);
-  guardedContexts.set(context, { handler, webSocketHandler });
+  await context.routeWebSocket(webSocketMatcher, webSocketHandler);
+  guardedContexts.set(context, {
+    handler,
+    webSocketHandler,
+    webSocketMatcher,
+    webSocketRouteState,
+  });
+}
+
+export async function removeNetworkGuard(context, guardedContexts) {
+  const handlers = guardedContexts.get(context);
+  if (!handlers) return;
+
+  await context.unroute('**/*', handlers.handler).catch(() => {});
+  handlers.webSocketRouteState.active = false;
+  // Playwright releases without unrouteWebSocket stop matching through this predicate.
+  if (typeof context.unrouteWebSocket === 'function') {
+    await context.unrouteWebSocket(
+      handlers.webSocketMatcher,
+      handlers.webSocketHandler,
+    ).catch(() => {});
+  }
+  guardedContexts.delete(context);
 }
 
 async function seedLegacy(environment, user, envelope, entities) {
@@ -362,9 +385,8 @@ export async function createSimpleHarness(options = {}) {
       }
     },
     async cleanup() {
-      for (const [context, handlers] of guardedContexts) {
-        await context.unroute('**/*', handlers.handler).catch(() => {});
-        guardedContexts.delete(context);
+      for (const context of guardedContexts.keys()) {
+        await removeNetworkGuard(context, guardedContexts);
       }
       await environment.cleanup();
     },

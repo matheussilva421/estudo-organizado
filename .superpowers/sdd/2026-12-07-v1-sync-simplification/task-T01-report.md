@@ -70,3 +70,17 @@ Commit local solicitado: `test: isolate simplified sync harness`. Sem push, depl
 
 - A política WebSocket foi exercitada diretamente no handler registrado por `routeWebSocket`, por doubles de contexto/rota. E2E com Chromium e Emulator continua **NOT_RUN**, conforme indisponibilidades registradas acima; não se alega integração de browser nem benchmark.
 - Alterações restritas a `tests/e2e/simple-harness.js`, `tests/unit/simple-harness-guard.test.js` e este relatório. Sem dependências, backend real, push ou deploy. Esta correção é registrada em commit novo, sem amend do commit T01.
+
+## Correção T01 — round 2/5
+
+### Achado e ajuste
+
+- **Cleanup deixava a rota WebSocket ativa:** extraí `removeNetworkGuard`, chamado tanto pelo cleanup do harness quanto pelo teste. Ele desregistra HTTP com o handler original, desativa o matcher WebSocket e, quando disponível, chama `unrouteWebSocket` com as referências exatas do matcher e handler instalados; por fim remove o contexto do mapa.
+- **Compatibilidade da API instalada:** Playwright 1.65.1 não declara/exibe `unrouteWebSocket` em seus tipos/runtime. Nessa versão, a rota foi registrada com matcher-predicado que retorna falso após cleanup, então as conexões seguintes deixam de ser interceptadas e seguem o comportamento padrão de conexão. O teste double também cobre o caminho de API explícita e verifica identidade das referências.
+
+### RED/GREEN e comandos
+
+- **RED:** `npm run test:unit -- tests/unit/simple-harness-guard.test.js` falhou em 1/5: `removeNetworkGuard is not a function`, reproduzindo a ausência de desregistro antes da correção (os outros 4 passaram).
+- **GREEN:** o mesmo comando, após o ajuste, passou com **5/5 testes**. O double registra o matcher/handler, confirma ambos ativos antes do cleanup, verifica `unrouteWebSocket(matcher, handler)` com as mesmas referências, confirma o matcher inativo e que o contexto saiu do mapa.
+- **Verificação:** `git diff --check` PASS; E2E/Chromium e Emulator NOT_RUN, sem conexão a backend real.
+- Novo commit local desta rodada: registrado após a verificação; sem amend, push ou deploy.

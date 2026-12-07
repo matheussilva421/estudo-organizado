@@ -79,10 +79,19 @@ describe('simple harness WebSocket isolation', () => {
     const handlers = {};
     const context = {
       route: async (_pattern, handler) => { handlers.http = handler; },
-      routeWebSocket: async (_pattern, handler) => { handlers.webSocket = handler; },
+      routeWebSocket: async (matcher, handler) => {
+        handlers.webSocketMatcher = matcher;
+        handlers.webSocket = handler;
+      },
+      unroute: async (_pattern, handler) => { handlers.unroutedHttp = handler; },
+      unrouteWebSocket: async (matcher, handler) => {
+        handlers.unroutedWebSocketMatcher = matcher;
+        handlers.unroutedWebSocket = handler;
+      },
     };
     const blockedRequests = [];
-    await simpleHarness.installNetworkGuard(context, blockedRequests, new Map());
+    const guardedContexts = new Map();
+    await simpleHarness.installNetworkGuard(context, blockedRequests, guardedContexts);
 
     for (const url of [
       'ws://127.0.0.1:8765/socket?fixture=local',
@@ -110,5 +119,13 @@ describe('simple harness WebSocket isolation', () => {
       'ws://firestore.googleapis.com/ws',
       'wss://firestore.googleapis.com/ws',
     ]);
+
+    expect(handlers.webSocketMatcher(new URL('ws://firestore.googleapis.com/ws'))).toBe(true);
+    await simpleHarness.removeNetworkGuard(context, guardedContexts);
+    expect(handlers.unroutedHttp).toBe(handlers.http);
+    expect(handlers.unroutedWebSocketMatcher).toBe(handlers.webSocketMatcher);
+    expect(handlers.unroutedWebSocket).toBe(handlers.webSocket);
+    expect(handlers.webSocketMatcher(new URL('ws://firestore.googleapis.com/ws'))).toBe(false);
+    expect(guardedContexts.has(context)).toBe(false);
   });
 });
