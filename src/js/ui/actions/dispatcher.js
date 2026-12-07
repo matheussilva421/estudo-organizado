@@ -13,23 +13,68 @@ import { beginAction, endAction } from '../../sync/simple/action-bridge.js?v=8.3
  */
 const actions = {};
 
-function invokeActionHandler(actionName, target, event, handler) {
-  const token = beginAction(actionName);
+function safeActionStatus(actionName, phase, status = 'attention') {
+  const action = typeof actionName === 'string' && /^[a-z0-9-]{1,80}$/i.test(actionName)
+    ? actionName
+    : 'unknown';
+  const safePhase = ['handler', 'command', 'bridge'].includes(phase) ? phase : 'action';
+  const safeStatus = ['pending', 'rejected', 'unknown', 'conflict', 'attention'].includes(status)
+    ? status
+    : 'attention';
+  try {
+    console.warn(`[actions.js] ${safePhase} status=${safeStatus} action=${action}`);
+  } catch { /* feedback must not create a second action failure */ }
+  try {
+    globalThis.dispatchEvent?.(new CustomEvent('app:simple-command-status', {
+      detail: { action, phase: safePhase, status: safeStatus },
+    }));
+  } catch { /* status feedback is optional in non-browser harnesses */ }
+}
+
+async function finishBridgedAction(token, actionName, succeeded) {
+  try {
+    const result = await endAction(token, { succeeded });
+    if (['pending', 'rejected', 'unknown', 'conflict'].includes(result?.status)) {
+      safeActionStatus(actionName, 'command', result.status);
+    }
+  } catch {
+    // The repository already stores its recovery draft before writes. Never
+    // rethrow a command failure into the DOM event loop.
+    safeActionStatus(actionName, 'command');
+  }
+}
+
+export function invokeActionHandler(actionName, target, event, handler) {
+  let token;
+  try {
+    token = beginAction(actionName);
+  } catch {
+    safeActionStatus(actionName, 'bridge');
+  }
   let result;
   try {
     result = handler(target, event);
   } catch (error) {
-    if (token) void endAction(token, { succeeded: false });
-    throw error;
+    if (!token) throw error;
+    safeActionStatus(actionName, 'handler');
+    void finishBridgedAction(token, actionName, false);
+    return undefined;
   }
   if (!token) return result;
   if (result && typeof result.then === 'function') {
     return Promise.resolve(result).then(
-      value => Promise.resolve(endAction(token)).then(() => value),
-      error => Promise.resolve(endAction(token, { succeeded: false })).then(() => { throw error; }),
+      async value => {
+        await finishBridgedAction(token, actionName, true);
+        return value;
+      },
+      async () => {
+        safeActionStatus(actionName, 'handler');
+        await finishBridgedAction(token, actionName, false);
+        return undefined;
+      },
     );
   }
-  void endAction(token);
+  void finishBridgedAction(token, actionName, true);
   return result;
 }
 

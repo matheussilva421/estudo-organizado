@@ -34,3 +34,12 @@ O diff de negócio só gera escritas a partir de `origin: 'user'`. Patches são 
 - Mudanças concorrentes em campos distintos são aplicadas em dot paths; conflito do mesmo campo é mantido no draft de recuperação. Não há transação online nem garantia de CAS; conteúdo parcialmente conflitante não é enviado.
 - Estado Git inicial limpo em `codex/v1-sync-simplification`, 11 commits à frente de `origin/main`. Commit será local; sem push, deploy, Rules ou backend real.
 - Espaço C: observado em aproximadamente 418,58 GiB livres antes de terminar; apenas arquivos pequenos de código/teste/relatório foram produzidos. Nenhum temporário foi criado intencionalmente.
+
+## Correção T05 — round 1/5
+
+- **Achado:** chamadas `void endAction()` e Promises retornadas por handlers bridged poderiam rejeitar sem consumidor no loop de eventos.
+- **RED:** três novos testes falharam porque `invokeActionHandler` ainda não estava exportado: encerramento síncrono rejeitado, handler assíncrono rejeitado e preservação do retorno quando bridge ausente.
+- **GREEN:** `invokeActionHandler` ficou exportado para injeção de teste. Com bridge ativo, rejeições síncronas/assíncronas e falhas de comando são consumidas; aviso e evento `app:simple-command-status` contêm somente ação sanitizada, fase e estado. Falha do comando não é relançada; o repository mantém o draft T03 antes do write remoto. Sem bridge, handler e Promise são devolvidos intactos e exceção síncrona conserva o comportamento legado.
+- **Testes focados:** `npm run test:unit -- tests/unit/simple-domain-commands.test.js tests/unit/simple-repository.test.js tests/unit/simple-projection.test.js tests/unit/action-contracts.test.js tests/unit/boot-reconciliation.test.js` — PASS, 5 arquivos, 70/70.
+- **E2E:** permanece **NOT_RUN** pelo Chromium/harness UI isolado indisponível registrado acima; nenhuma tentativa/download adicional.
+- **Diff:** `git diff --check` executado antes do commit corretivo.

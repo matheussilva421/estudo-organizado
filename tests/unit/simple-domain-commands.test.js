@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createBaseState, createDisciplina, createEdital, createEvento } from '../helpers/state-builders.js';
 import { buildCommand, executeCommand, normalizeStateRecords } from '../../src/js/sync/simple/domain-commands.js';
 import {
@@ -7,7 +7,7 @@ import {
   endAction,
   installActionBridgeForHarness,
 } from '../../src/js/sync/simple/action-bridge.js?v=8.37';
-import { registerAction, setupActionDispatcher } from '../../src/js/ui/actions/dispatcher.js';
+import { invokeActionHandler, registerAction, setupActionDispatcher } from '../../src/js/ui/actions/dispatcher.js';
 
 const scope = { uid: 'simple-user', generation: 'simple-generation' };
 
@@ -238,5 +238,57 @@ describe('simple domain commands', () => {
     expect(repository.submitted[0]).toMatchObject({ action: 'create', kind: 'editais', docId: 'ed-dispatcher' });
     button.remove();
     dispose();
+  });
+
+  it('sync_end_rejection_is_captured_without_unhandled_rejection', async () => {
+    const errors = [];
+    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const onUnhandled = reason => errors.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    const bridge = {
+      begin: () => ({}),
+      end: async () => { throw new Error('sensitive repository payload'); },
+    };
+    const dispose = installActionBridgeForHarness(bridge);
+
+    const result = invokeActionHandler('save-edital', null, null, () => 23);
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(result).toBe(23);
+    expect(errors).toEqual([]);
+    expect(warnings).toHaveBeenCalledWith(expect.stringMatching(/status=attention/));
+    expect(warnings.mock.calls.flat().join(' ')).not.toContain('sensitive repository payload');
+    dispose();
+    process.off('unhandledRejection', onUnhandled);
+    warnings.mockRestore();
+  });
+
+  it('async_handler_rejection_is_captured_without_unhandled_rejection', async () => {
+    const errors = [];
+    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const onUnhandled = reason => errors.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    const bridge = { begin: () => ({}), end: async () => null };
+    const dispose = installActionBridgeForHarness(bridge);
+
+    await expect(invokeActionHandler('save-edital', null, null, async () => {
+      throw new Error('async handler rejected');
+    })).resolves.toBeUndefined();
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(errors).toEqual([]);
+    expect(warnings).toHaveBeenCalledWith(expect.stringMatching(/status=attention/));
+    dispose();
+    process.off('unhandledRejection', onUnhandled);
+    warnings.mockRestore();
+  });
+
+  it('bridge_absent_preserves_legacy_handler_return', () => {
+    const expected = { legacy: true };
+    const expectedPromise = Promise.resolve(expected);
+
+    const legacyReturn = invokeActionHandler('save-edital', null, null, () => expectedPromise);
+
+    expect(legacyReturn).toBe(expectedPromise);
   });
 });
