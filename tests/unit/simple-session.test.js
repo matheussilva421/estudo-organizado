@@ -208,6 +208,27 @@ describe('simple Firebase session', () => {
     }
   });
 
+  it('rejects_forged_gate_on_loopback_without_webdriver', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubGlobal('window', {
+      location: { hostname: '127.0.0.1' },
+      navigator: { webdriver: false },
+      __ESTUDO_SIMPLE_SYNC_HARNESS__: 'estudo-simple-sync-harness-v1',
+    });
+
+    try {
+      expect(() => openSimpleSession({
+        services: makeServices(),
+        scope: {},
+        mode: 'simple',
+        gate: harnessGate(),
+      })).toThrow(/synthetic runtime/i);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('logout_preserves_unresolved_intents', () => {
     const services = makeServices();
     const unresolvedIntents = Object.freeze([{ id: 'intent-a', status: 'pending' }]);

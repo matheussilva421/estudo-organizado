@@ -1,58 +1,45 @@
 # Relatório T02 — Singleton Firebase e sessão de escopo
 
-## Resultado
+## Estado da implementação
 
-Implementado no worktree isolado `codex/v1-sync-simplification`. Esta correção round 1 parte do commit T02 `6f5f662c4bb8df10b8b5d53fac5641ac056b5e05` e elimina duas inferências inseguras identificadas na revisão.
+Implementado no worktree isolado `codex/v1-sync-simplification`. Correções da revisão registradas em commits separados: round 1 `1e660da031a5e18f781cfafa1ce051f518965308`; round 2 em novo commit local. Sem push.
 
-## Contrato entregue
+## Contrato
 
 - `openSimpleSession({ services, scope, mode, gate })` retorna `{ scope, db, dispose() }` e reaproveita `initFirebaseServices()`/`observeFirebaseAuth()` existentes.
-- `mode` aceita somente `legacy` ou `simple`; a sessão é exclusiva por serviço Firebase. `dispose()` invalida callbacks, remove observadores e libera a exclusividade.
-- Mudanças de UID avançam `scope.epoch`; callbacks capturados por outro UID/epoch não alcançam a projeção atual.
-- Cache frio/vazio permanece `unknown`; snapshot do servidor só é conhecido com metadados explícitos.
-- **Durabilidade:** T02 sempre reporta `durable: false`. Nem `fromCache`, nem configuração do cache persistente, nem um campo injetado `persistenceAvailable` promovem o estado. `firebase-client.js` não expõe mais esse sinal de configuração como prova de persistência. A derivação de estado durável fica para T03/T04/T07, com evidência própria.
-- **Ativação:** `mode: 'simple'` requer `gate.testHarness === true` e runtime sintético verificável: `NODE_ENV=test`, ou hostname loopback com `window.__ESTUDO_SIMPLE_SYNC_HARNESS__ === 'estudo-simple-sync-harness-v1'`. O E2E instala o marcador via `page.addInitScript` antes de importar a sessão. Ambiente normal/non-loopback recusa até gate forjado.
-- Logout remove listeners e limpa a identidade ativa sem alterar `scope.unresolvedIntents`.
-- Hooks mínimos documentados no JSDoc: `scope.subscribe({ uid, epoch, onSnapshot, onError })`, `scope.onSnapshot(state)`, `scope.onError(error, identity)` e `scope.onIdentityChange(identity)`.
-- A sessão não escreve dados nem cria uma segunda fila.
+- `mode` aceita `legacy` ou `simple`; uma sessão por serviço Firebase. `dispose()` invalida callbacks, remove observadores e libera a exclusividade.
+- Mudanças de UID avançam `scope.epoch`; callbacks de epoch anterior não alcançam a projeção atual.
+- Cache frio/vazio é `unknown`; snapshot do servidor exige metadados explícitos. T02 sempre informa `durable: false`: configuração do SDK, `fromCache` e `persistenceAvailable` injetado não provam durabilidade. Derivação do status durável fica para T03/T04/T07 com evidência apropriada.
+- Logout remove listeners e identidade ativa sem modificar `scope.unresolvedIntents`.
+- Hooks mínimos no JSDoc: `scope.subscribe({ uid, epoch, onSnapshot, onError })`, `scope.onSnapshot(state)`, `scope.onError(error, identity)` e `scope.onIdentityChange(identity)`.
+- Modo simples não é autorizado por gate ou marcador controlável pelo app. Critérios exclusivos: `process.env.NODE_ENV === 'test'`, ou em browser `navigator.webdriver === true` **e** hostname `localhost`, `127.0.0.1` ou `::1`. `gate` permanece parâmetro opcional de metadados sem autoridade. O E2E não instala flag artificial e não passa gate.
+- Fluxo legacy não foi alterado.
 
 ## Evidências
 
 ### RED
 
-Round original: `npm run test:unit -- tests/unit/simple-session.test.js` falhou porque `session.js` ainda não existia; durante o primeiro ciclo, `cold_offline_never_becomes_empty_remote` também detectou snapshot vazio de cache incorretamente classificado.
+Round 1: snapshot de cache com `persistenceAvailable: true` retornava `durable: true`; gate forjado era aceito em runtime não sintético. Ambos falharam antes da correção.
 
-Round 1: após adicionar as regressões, `npm run test:unit -- tests/unit/simple-session.test.js` falhou nos dois casos esperados:
-
-- `cache_snapshot_config_alone_is_not_durable`: recebeu `durable: true` após configuração de persistência.
-- `rejects_forged_simple_gate_outside_synthetic_runtime`: o gate arbitrário foi aceito em domínio não-loopback.
+Round 2: `npm run test:unit -- tests/unit/simple-session.test.js` — RED no caso `rejects_forged_gate_on_loopback_without_webdriver`: com `NODE_ENV=production`, hostname loopback, `webdriver=false` e gate forjado, o modo era aceito antes da correção. A correção também remove marcador `window` e autoridade do gate.
 
 ### GREEN e regressões
 
-`npm run test:unit -- tests/unit/simple-session.test.js` — PASS, 8/8.
+`npm run test:unit -- tests/unit/simple-session.test.js tests/unit/firestore-contracts.test.js tests/unit/firebase-auth-fallback.test.js` — PASS, 3 arquivos, 39/39 testes.
 
-`npm run test:unit -- tests/unit/simple-session.test.js tests/unit/firestore-contracts.test.js tests/unit/firebase-auth-fallback.test.js` — PASS, 3 arquivos e 38/38 testes.
-
-`git diff --check` — PASS.
-
-`npm run build:firebase` — PASS no T02 original; esta correção não alterou `scripts/firebase-bundle-entry.js` nem o bundle SDK gerado.
+`git diff --check` — PASS (avisos apenas de conversão LF/CRLF do Git no Windows).
 
 ### E2E / Emulator
 
-`npm run test:e2e:release -- tests/e2e/simple-session.spec.js` — NOT_RUN. O Chromium esperado pelo Playwright não está instalado; Auth Emulator `127.0.0.1:9099` e Firestore Emulator `127.0.0.1:8085` não estavam ativos. Não iniciei browser/Emulator nesta rodada e nenhum backend real foi acessado.
+`npm run test:e2e:release -- tests/e2e/simple-session.spec.js` — NOT_RUN, seguindo instrução de encerramento anterior: Chromium não instalado no caminho Playwright e Emulators Auth `127.0.0.1:9099`/Firestore `127.0.0.1:8085` indisponíveis. Nenhum browser ou Emulator iniciado; nenhum backend real acessado. O teste E2E não define marcador de janela e não passa gate; sua ativação requer o `navigator.webdriver` real do Playwright e host loopback.
 
-## Arquivos desta correção
+## Arquivos da rodada 2
 
-- `src/js/firebase/firebase-client.js`
 - `src/js/sync/simple/session.js`
 - `tests/unit/simple-session.test.js`
 - `tests/e2e/simple-session.spec.js`
 - Este relatório
 
-## Autorrevisão e limites
+## Limites
 
-A sessão deliberadamente nunca afirma durabilidade em T02. A persistência offline/reabertura no navegador e a ativação com Auth/Firestore Emulator permanecem sem prova E2E. O modo simples não foi integrado ao fluxo de produção e continua protegido pelo gate de runtime sintético. Não houve mudanças no fluxo legado, push, deploy ou acesso a backend real.
-
-## Git
-
-Correção registrada em novo commit local, separado do T02 original. Sem push.
+Não houve prova E2E de browser/Auth/Firestore nesta rodada. Durabilidade é deliberadamente desconhecida em T02. O modo simples segue sem integração à produção; fence de produção pertence a T13. Sem push, deploy ou acesso a backend real.

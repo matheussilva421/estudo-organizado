@@ -4,22 +4,21 @@ import {
 } from '../../firebase/firebase-client.js?v=8.37';
 
 const activeSessions = new WeakMap();
-const SIMPLE_HARNESS_MARKER = 'estudo-simple-sync-harness-v1';
 
 function isSyntheticRuntime() {
   if (globalThis.process?.env?.NODE_ENV === 'test') return true;
   const windowRef = globalThis.window;
   const hostname = windowRef?.location?.hostname?.toLowerCase();
   const loopback = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
-  return loopback && windowRef.__ESTUDO_SIMPLE_SYNC_HARNESS__ === SIMPLE_HARNESS_MARKER;
+  return loopback && windowRef?.navigator?.webdriver === true;
 }
 
-function authorizeMode(mode, gate) {
+function authorizeMode(mode) {
   if (mode !== 'legacy' && mode !== 'simple') {
     throw new TypeError('Session mode must be legacy or simple.');
   }
-  if (mode === 'simple' && (gate?.testHarness !== true || !isSyntheticRuntime())) {
-    throw new Error('Simple session requires the synthetic runtime and test harness gate.');
+  if (mode === 'simple' && !isSyntheticRuntime()) {
+    throw new Error('Simple session requires a verified synthetic runtime.');
   }
 }
 
@@ -45,12 +44,14 @@ function snapshotState(snapshot) {
 
 /**
  * Opens one mutually exclusive sync mode over the existing Firebase singleton.
+ * `gate` is accepted as caller metadata only; it never authorizes simple mode.
  * Scope hooks: subscribe({uid, epoch, onSnapshot, onError}) returns unsubscribe;
  * onSnapshot(state) receives knowledge/records/durable/pending metadata.
  * Auth changes advance epoch; unresolvedIntents are owned by scope and preserved.
  */
 export function openSimpleSession({ services, scope, mode, gate } = {}) {
-  authorizeMode(mode, gate);
+  void gate;
+  authorizeMode(mode);
   if (!scope || typeof scope !== 'object') throw new TypeError('A session scope is required.');
 
   const firebase = services ?? initFirebaseServices();
