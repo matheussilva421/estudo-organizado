@@ -1,6 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { assertIsolatedEnvironment } from '../e2e/simple-harness.js';
+import * as simpleHarness from '../e2e/simple-harness.js';
+import {
+  assertIsolatedEnvironment,
+  canonicalBusinessState,
+} from '../e2e/simple-harness.js';
 
 describe('simple harness environment guard', () => {
   it('rejects_production_or_non_loopback', () => {
@@ -44,5 +48,67 @@ describe('simple harness environment guard', () => {
       firestoreHost: '127.0.0.1:8085',
       backupUrl: 'https://backup.example.com/api',
     })).toThrow();
+  });
+});
+
+describe('canonicalBusinessState id ordering', () => {
+  it('orders mixed numeric and string IDs with a total type-first key', () => {
+    const snapshot = {
+      schemaVersion: 12,
+      editais: [],
+      eventos: [{ id: 2 }, { id: '11' }, { id: 10 }],
+      habitos: {},
+      config: {},
+    };
+
+    const ids = canonicalBusinessState(snapshot)
+      .filter(record => record.entityType === 'evento')
+      .map(record => record.entityId);
+
+    expect(ids).toEqual([2, 10, '11']);
+    expect(canonicalBusinessState(snapshot)
+      .filter(record => record.entityType === 'evento')
+      .map(record => record.entityId)).toEqual(ids);
+  });
+});
+
+describe('simple harness WebSocket isolation', () => {
+  it('allows loopback ws/wss and closes external destinations without exposing secrets', async () => {
+    expect(typeof simpleHarness.installNetworkGuard).toBe('function');
+
+    const handlers = {};
+    const context = {
+      route: async (_pattern, handler) => { handlers.http = handler; },
+      routeWebSocket: async (_pattern, handler) => { handlers.webSocket = handler; },
+    };
+    const blockedRequests = [];
+    await simpleHarness.installNetworkGuard(context, blockedRequests, new Map());
+
+    for (const url of [
+      'ws://127.0.0.1:8765/socket?fixture=local',
+      'wss://[::1]:8765/socket?fixture=local',
+    ]) {
+      const socket = { url: () => url, connectToServer() { this.connected = true; } };
+      await handlers.webSocket(socket);
+      expect(socket.connected).toBe(true);
+    }
+
+    const externalSockets = [
+      {
+        url: () => 'ws://firestore.googleapis.com/ws?token=private-token',
+        close: async function () { this.closed = true; },
+      },
+      {
+        url: () => 'wss://private:credential@firestore.googleapis.com/ws?key=private-token',
+        close: async function () { this.closed = true; },
+      },
+    ];
+    for (const socket of externalSockets) await handlers.webSocket(socket);
+
+    expect(externalSockets.every(socket => socket.closed)).toBe(true);
+    expect(blockedRequests).toEqual([
+      'ws://firestore.googleapis.com/ws',
+      'wss://firestore.googleapis.com/ws',
+    ]);
   });
 });

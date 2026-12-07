@@ -33,6 +33,17 @@ function isLoopbackHostname(hostname) {
   return isIP(normalized) === 4 && normalized.startsWith('127.');
 }
 
+function isLoopbackWebSocketEndpoint(value) {
+  if (typeof value !== 'string') return false;
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'ws:' || url.protocol === 'wss:') &&
+      !url.username && !url.password && isLoopbackHostname(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
 function isLoopbackHttpEndpoint(value, { allowPath = false } = {}) {
   const url = endpointUrl(value);
   return Boolean(url && url.protocol === 'http:' && !url.username && !url.password &&
@@ -156,7 +167,15 @@ function makeState(scenario, blockCount) {
 }
 
 function stableIdCompare(left, right) {
-  if (typeof left === 'number' && typeof right === 'number') return left - right;
+  // Total key is (ID type, canonical value): numbers sort numerically before strings.
+  const leftType = typeof left;
+  const rightType = typeof right;
+  const typeOrder = type => type === 'number' ? 0 : type === 'string' ? 1 : 2;
+  const leftTypeOrder = typeOrder(leftType);
+  const rightTypeOrder = typeOrder(rightType);
+  if (leftTypeOrder !== rightTypeOrder) return leftTypeOrder - rightTypeOrder;
+  if (leftType !== rightType) return leftType < rightType ? -1 : 1;
+  if (leftType === 'number') return left < right ? -1 : left > right ? 1 : 0;
   const a = String(left);
   const b = String(right);
   return a < b ? -1 : a > b ? 1 : 0;
@@ -246,12 +265,15 @@ export function createSimpleFixtures() {
   };
 }
 
-async function installNetworkGuard(pageOrContext, blockedRequests, guardedContexts) {
+export async function installNetworkGuard(pageOrContext, blockedRequests, guardedContexts) {
   const context = typeof pageOrContext.context === 'function'
     ? pageOrContext.context()
     : pageOrContext;
-  if (!context || typeof context.route !== 'function') {
-    throw new TypeError('O harness exige uma Page ou BrowserContext do Playwright.');
+  if (!context || typeof context.route !== 'function' ||
+    typeof context.routeWebSocket !== 'function') {
+    throw new TypeError(
+      'O harness exige Page ou BrowserContext Playwright com route e routeWebSocket.',
+    );
   }
   if (guardedContexts.has(context)) return;
   const handler = async route => {
@@ -265,7 +287,22 @@ async function installNetworkGuard(pageOrContext, blockedRequests, guardedContex
     await route.abort('blockedbyclient');
   };
   await context.route('**/*', handler);
-  guardedContexts.set(context, handler);
+  const webSocketHandler = async webSocket => {
+    const value = webSocket.url();
+    if (isLoopbackWebSocketEndpoint(value)) {
+      webSocket.connectToServer();
+      return;
+    }
+    try {
+      const url = new URL(value);
+      blockedRequests.push(`${url.protocol}//${url.host}${url.pathname}`);
+    } catch {
+      blockedRequests.push('[invalid-websocket-url]');
+    }
+    await webSocket.close({ code: 1008, reason: 'Non-loopback WebSocket blocked by simple harness' });
+  };
+  await context.routeWebSocket('**/*', webSocketHandler);
+  guardedContexts.set(context, { handler, webSocketHandler });
 }
 
 async function seedLegacy(environment, user, envelope, entities) {
@@ -325,8 +362,8 @@ export async function createSimpleHarness(options = {}) {
       }
     },
     async cleanup() {
-      for (const [context, handler] of guardedContexts) {
-        await context.unroute('**/*', handler).catch(() => {});
+      for (const [context, handlers] of guardedContexts) {
+        await context.unroute('**/*', handlers.handler).catch(() => {});
         guardedContexts.delete(context);
       }
       await environment.cleanup();

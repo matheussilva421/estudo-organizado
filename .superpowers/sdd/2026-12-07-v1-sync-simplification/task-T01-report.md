@@ -48,3 +48,25 @@
 ## Commit
 
 Commit local solicitado: `test: isolate simplified sync harness`. Sem push, deploy ou alteração de remoto.
+
+## Correção T01 — round 1/5
+
+### Achados e alterações
+
+- **WebSocket fora do isolamento HTTP:** `installNetworkGuard` agora exige `BrowserContext.routeWebSocket` e instala um handler para WS/WSS. `ws://` e `wss://` passam ao servidor somente quando o hostname é loopback; qualquer outro destino é fechado com código 1008. A lista `blockedRequests` recebe somente esquema, host e caminho, omitindo credenciais, query e fragmento. O Playwright resolvido no ambiente é 1.65.1 e contém essa API.
+- **Comparador de IDs não transitivo:** a chave documentada é tipo seguido de valor canônico: IDs numéricos primeiro em ordem numérica; IDs textuais depois em ordem lexical. A ordenação não alterna entre critérios conforme o par comparado.
+
+**Correção do inventário de ferramentas:** o runtime Playwright foi resolvido em `C:\Projetos\estudo-organizado\node_modules\playwright`, versão 1.65.1, e os tipos/implementação incluem `routeWebSocket`. Isso corrige a menção anterior de pacote Playwright ausente. E2E com browser e Emulator não foi executado nesta rodada.
+
+### RED/GREEN
+
+- **RED ordenação:** `npm run test:unit -- tests/unit/simple-harness-guard.test.js` falhou na asserção do caso `2`, `10`, `"11"`: a implementação anterior produziu `["11", 2, 10]` em vez de `[2, 10, "11"]` (3 testes passaram, 1 falhou).
+- **RED WebSocket:** após incluir o caso de política WS/WSS, o mesmo comando falhou porque o harness não exportava o instalador/handler de WebSocket (`expected 'undefined' to be 'function'`); o teste de ordenação também permaneceu falhando. Nenhum socket foi aberto.
+- **GREEN:** `npm run test:unit -- tests/unit/simple-harness-guard.test.js` passou com **5/5 testes**. A cobertura unitária permite `ws://127.0.0.1` e `wss://[::1]`, fecha `ws://` e `wss://` externos, comprova registro sem query/credenciais e repete a ordenação de IDs mistos com saída `[2, 10, "11"]`.
+- **Iteração da fixture:** uma tentativa de duplicar o ID numérico foi recusada corretamente pelo validador de backup (`duplicate entity id`); removi o registro duplicado e mantive a repetição da ordenação na mesma fixture válida. A execução GREEN final acima é posterior a esse ajuste.
+- **Higiene:** `git diff --check` passou sem erros.
+
+### Limites e auto-revisão desta correção
+
+- A política WebSocket foi exercitada diretamente no handler registrado por `routeWebSocket`, por doubles de contexto/rota. E2E com Chromium e Emulator continua **NOT_RUN**, conforme indisponibilidades registradas acima; não se alega integração de browser nem benchmark.
+- Alterações restritas a `tests/e2e/simple-harness.js`, `tests/unit/simple-harness-guard.test.js` e este relatório. Sem dependências, backend real, push ou deploy. Esta correção é registrada em commit novo, sem amend do commit T01.
