@@ -25,6 +25,7 @@ import {
 } from './firebase-config-default.js?v=8.37';
 
 let services = null;
+let persistenceAvailable = false;
 
 // Erros em que vale a pena trocar o popup por um redirect de pagina inteira:
 // o popup nao chegou a abrir ou o ambiente nao o suporta.
@@ -56,7 +57,13 @@ export function initFirebaseServices() {
 
   const config = getRuntimeFirebaseConfig();
   if (!isFirebaseConfigured(config)) {
-    services = { configured: false, app: null, auth: null, db: null };
+    services = {
+      configured: false,
+      app: null,
+      auth: null,
+      db: null,
+      persistenceAvailable: false,
+    };
     return services;
   }
 
@@ -67,6 +74,7 @@ export function initFirebaseServices() {
       tabManager: persistentMultipleTabManager(),
     }),
   });
+  persistenceAvailable = true;
   const emulator = typeof window !== 'undefined' ? window.__ESTUDO_FIREBASE_EMULATOR__ : null;
   if (emulator?.authHost) {
     connectAuthEmulator(auth, `http://${emulator.authHost}`, { disableWarnings: true });
@@ -90,7 +98,7 @@ export function initFirebaseServices() {
     });
   }
 
-  services = { configured: true, app, auth, db };
+  services = { configured: true, app, auth, db, persistenceAvailable };
   return services;
 }
 

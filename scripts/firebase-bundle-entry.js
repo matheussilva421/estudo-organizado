@@ -14,10 +14,13 @@ export {
 } from 'firebase/auth';
 export {
   collection,
+  deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   getDocsFromServer,
+  getDocsFromCache,
   initializeFirestore,
   connectFirestoreEmulator,
   onSnapshot,
@@ -26,6 +29,8 @@ export {
   runTransaction,
   serverTimestamp,
   setDoc,
+  updateDoc,
+  waitForPendingWrites,
   writeBatch
 } from 'firebase/firestore';
 export {
