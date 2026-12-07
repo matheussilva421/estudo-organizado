@@ -1,0 +1,242 @@
+const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
+
+function cloneRecords(records) {
+  return Object.fromEntries(Object.entries(records).map(([id, data]) => [
+    id,
+    structuredClone(data),
+  ]));
+}
+
+function cloneData(data, expectedKinds) {
+  return Object.fromEntries(expectedKinds.map(kind => [
+    kind,
+    cloneRecords(data?.[kind] || {}),
+  ]));
+}
+
+function stableValue(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableValue).join(',')}]`;
+  return `{${Object.keys(value).sort().map(key =>
+    `${JSON.stringify(key)}:${stableValue(value[key])}`).join(',')}}`;
+}
+
+function sameValue(first, second) {
+  return stableValue(first) === stableValue(second);
+}
+
+function sameRecords(first, second) {
+  const firstIds = Object.keys(first).sort();
+  const secondIds = Object.keys(second).sort();
+  return sameValue(firstIds, secondIds) && firstIds.every(id =>
+    sameValue(first[id], second[id]));
+}
+
+function makeCompleteness(projection) {
+  const expectedKinds = projection.expectedKinds;
+  const pendingKinds = expectedKinds.filter(kind => projection.pendingByKind[kind]);
+  const errorKinds = expectedKinds.filter(kind => projection.errorsByKind[kind]);
+  const serverKinds = expectedKinds.filter(kind => projection.serverSeen[kind]);
+  const missingKinds = expectedKinds.filter(kind => !projection.serverSeen[kind]);
+  const serverComplete = missingKinds.length === 0 && pendingKinds.length === 0 && errorKinds.length === 0;
+  const baselineComplete = projection.baselineProof && expectedKinds.every(kind =>
+    sameRecords(projection.data[kind], projection.baselineData[kind])) &&
+    pendingKinds.length === 0 && errorKinds.length === 0;
+
+  return {
+    complete: serverComplete || baselineComplete,
+    source: serverComplete ? 'server' : baselineComplete ? 'offline-baseline' : 'unknown',
+    completeKinds: serverComplete ? [...expectedKinds] : baselineComplete ? [...expectedKinds] : serverKinds,
+    missingKinds: serverComplete || baselineComplete ? [] : missingKinds,
+    pendingKinds,
+    errorKinds,
+  };
+}
+
+/**
+ * Construct an isolated projection for one UID and generation. `baseline` is
+ * trusted local evidence only when it explicitly declares `complete: true` and
+ * contains a record map for every expected kind. It is copied on entry.
+ */
+export function createProjection({ scope, expectedKinds, baseline = null } = {}) {
+  if (typeof scope?.uid !== 'string' || !scope.uid ||
+    typeof scope?.generation !== 'string' || !scope.generation) {
+    throw new TypeError('Projection requires a UID and generation scope.');
+  }
+  if (!Array.isArray(expectedKinds) || expectedKinds.length === 0 ||
+    expectedKinds.some(kind => typeof kind !== 'string' || !kind) ||
+    new Set(expectedKinds).size !== expectedKinds.length) {
+    throw new TypeError('Projection requires unique expected kinds.');
+  }
+
+  const hasCompleteBaseline = baseline?.complete === true &&
+    (!baseline.scope || (baseline.scope.uid === scope.uid &&
+      baseline.scope.generation === scope.generation)) &&
+    expectedKinds.every(kind => baseline.data?.[kind] &&
+      typeof baseline.data[kind] === 'object' && !Array.isArray(baseline.data[kind]));
+  const baselineData = hasCompleteBaseline ? cloneData(baseline.data, expectedKinds) : null;
+
+  return {
+    scope: { uid: scope.uid, generation: scope.generation },
+    expectedKinds: [...expectedKinds],
+    data: baselineData ? cloneData(baselineData, expectedKinds) :
+      Object.fromEntries(expectedKinds.map(kind => [kind, {}])),
+    baselineData,
+    baselineAvailable: Boolean(baselineData),
+    baselineProof: false,
+    cacheBaselineChecked: Object.fromEntries(expectedKinds.map(kind => [kind, false])),
+    cacheBaselineMatches: Object.fromEntries(expectedKinds.map(kind => [kind, false])),
+    serverSeen: Object.fromEntries(expectedKinds.map(kind => [kind, false])),
+    pendingByKind: Object.fromEntries(expectedKinds.map(kind => [kind, false])),
+    errorsByKind: Object.fromEntries(expectedKinds.map(kind => [kind, false])),
+  };
+}
+
+/** Apply one T03 repository Delta without I/O or mutation. */
+export function applyDelta(projection, delta) {
+  if (!projection || !delta || delta.uid !== projection.scope.uid ||
+    delta.generation !== projection.scope.generation) {
+    throw new Error('Delta scope does not match its projection.');
+  }
+  if (!projection.expectedKinds.includes(delta.kind)) {
+    throw new TypeError(`Unexpected projection kind: ${delta.kind}`);
+  }
+
+  const kind = delta.kind;
+  const changes = Array.isArray(delta.changes) ? delta.changes : [];
+  const canApplyChanges = !delta.error &&
+    (delta.metadata?.fromCache === true || delta.metadata?.fromCache === false);
+  const dataForKind = projection.data[kind];
+  let nextKindData = dataForKind;
+  let kindChanged = false;
+  const changedKinds = [];
+
+  // A listener's first cache snapshot describes its complete cached view.
+  // Compare that exact ID/content set with the trusted baseline before treating
+  // the baseline as usable offline evidence. Unknown metadata is not evidence.
+  let cacheBaselineChecked = projection.cacheBaselineChecked;
+  let cacheBaselineMatches = projection.cacheBaselineMatches;
+  let baselineAvailable = projection.baselineAvailable;
+  let baselineProof = projection.baselineProof;
+  if (canApplyChanges && delta.metadata?.fromCache === true && baselineAvailable &&
+    !cacheBaselineChecked[kind]) {
+    const observed = {};
+    for (const change of changes) {
+      if (change.type !== 'removed' && typeof change.id === 'string' && change.data &&
+        typeof change.data === 'object' && !Array.isArray(change.data)) {
+        observed[change.id] = change.data;
+      }
+    }
+    const matches = sameRecords(observed, projection.baselineData[kind]);
+    cacheBaselineChecked = { ...cacheBaselineChecked, [kind]: true };
+    cacheBaselineMatches = { ...cacheBaselineMatches, [kind]: matches };
+    if (!matches) baselineAvailable = false;
+    baselineProof = baselineAvailable && projection.expectedKinds.every(expectedKind =>
+      cacheBaselineChecked[expectedKind] && cacheBaselineMatches[expectedKind]);
+  }
+
+  for (const change of canApplyChanges ? changes : []) {
+    if (!change || typeof change.id !== 'string' || !change.id) continue;
+    if (change.type === 'removed') {
+      if (hasOwn(nextKindData, change.id)) {
+        if (!kindChanged) nextKindData = { ...nextKindData };
+        delete nextKindData[change.id];
+        kindChanged = true;
+      }
+    } else if ((change.type === 'added' || change.type === 'modified') &&
+      change.data && typeof change.data === 'object' && !Array.isArray(change.data)) {
+      if (!hasOwn(nextKindData, change.id) || !sameValue(nextKindData[change.id], change.data)) {
+        if (!kindChanged) nextKindData = { ...nextKindData };
+        nextKindData[change.id] = structuredClone(change.data);
+        kindChanged = true;
+      }
+    }
+  }
+
+  if (kindChanged) changedKinds.push(kind);
+  if (kindChanged && baselineAvailable &&
+    !sameRecords(nextKindData, projection.baselineData[kind])) {
+    baselineAvailable = false;
+    baselineProof = false;
+  }
+
+  const serverSeen = projection.serverSeen;
+  const pendingByKind = projection.pendingByKind;
+  const errorsByKind = projection.errorsByKind;
+  let nextServerSeen = serverSeen;
+  let nextPending = pendingByKind;
+  let nextErrors = errorsByKind;
+  if (delta.error) {
+    nextErrors = { ...errorsByKind, [kind]: true };
+  } else {
+    if (delta.metadata?.fromCache === false && !serverSeen[kind]) {
+      nextServerSeen = { ...serverSeen, [kind]: true };
+    } else if (delta.metadata?.fromCache === true && kindChanged && serverSeen[kind]) {
+      nextServerSeen = { ...serverSeen, [kind]: false };
+    }
+    const hasPendingWrites = delta.metadata?.hasPendingWrites === true;
+    if (pendingByKind[kind] !== hasPendingWrites) {
+      nextPending = { ...pendingByKind, [kind]: hasPendingWrites };
+    }
+    if (errorsByKind[kind]) nextErrors = { ...errorsByKind, [kind]: false };
+  }
+
+  const changed = kindChanged || cacheBaselineChecked !== projection.cacheBaselineChecked ||
+    cacheBaselineMatches !== projection.cacheBaselineMatches ||
+    baselineAvailable !== projection.baselineAvailable ||
+    baselineProof !== projection.baselineProof || nextServerSeen !== serverSeen ||
+    nextPending !== pendingByKind || nextErrors !== errorsByKind;
+  if (!changed) {
+    return { projection, changedKinds, completeness: makeCompleteness(projection) };
+  }
+
+  const nextProjection = {
+    ...projection,
+    data: kindChanged ? { ...projection.data, [kind]: nextKindData } : projection.data,
+    baselineAvailable,
+    baselineProof,
+    cacheBaselineChecked,
+    cacheBaselineMatches,
+    serverSeen: nextServerSeen,
+    pendingByKind: nextPending,
+    errorsByKind: nextErrors,
+  };
+  return {
+    projection: nextProjection,
+    changedKinds,
+    completeness: makeCompleteness(nextProjection),
+  };
+}
+
+/** Summarize proven completeness; partial kinds remain explicitly incomplete. */
+export function getCompleteness(projection) {
+  return makeCompleteness(projection);
+}
+
+/**
+ * Minimal V1 adapter: replace only same-named array collections when the
+ * projection has a server-confirmed kind or a complete trusted baseline.
+ * Nested domain transforms, derived events and operational fields stay owned by
+ * T05 and the caller's local state.
+ */
+export function toViewState(projection, localUiState) {
+  const viewState = { ...localUiState };
+  for (const kind of projection.expectedKinds) {
+    const baselineMatches = projection.baselineProof &&
+      sameRecords(projection.data[kind], projection.baselineData[kind]);
+    const known = projection.serverSeen[kind] || baselineMatches;
+    if (known && Array.isArray(localUiState?.[kind])) {
+      viewState[kind] = Object.values(projection.data[kind]).map(record => structuredClone(record));
+    }
+  }
+  return viewState;
+}
+
+/** Capture a detached, consistent domain copy or refuse when completeness is unproven. */
+export function captureConsistentState(projection) {
+  const completeness = getCompleteness(projection);
+  if (!completeness.complete) {
+    throw new Error('Cannot capture consistent state: completeness is unproven.');
+  }
+  return { data: cloneData(projection.data, projection.expectedKinds), completeness };
+}
