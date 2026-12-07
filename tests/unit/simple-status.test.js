@@ -69,6 +69,16 @@ describe('simple sync status', () => {
       label: 'Atenção necessária',
       detail: 'Não foi possível salvar neste dispositivo. Libere espaço e tente novamente.',
     });
+
+    expect(deriveSimpleStatus({
+      localDurable: false,
+      blockingError: { name: 'QuotaExceededError' },
+    }).detail).toBe('Não foi possível salvar neste dispositivo. Libere espaço e tente novamente.');
+
+    expect(deriveSimpleStatus({
+      localDurable: false,
+      blockingError: { message: 'Falha de rede' },
+    }).detail).toBe('Não foi possível concluir a operação. Revise e tente novamente.');
   });
 
   it('durable_offline_is_local', () => {
@@ -118,6 +128,9 @@ describe('simple sync status', () => {
       label: 'Atenção necessária',
       detail: 'Uma alteração foi rejeitada. Revise o item e tente novamente.',
     });
+    expect(deriveSimpleStatus({
+      blockingError: { code: 'permission-denied' },
+    }).detail).toBe('Uma alteração foi rejeitada. Revise o item e tente novamente.');
     expect(deriveSimpleStatus({
       completeness: { complete: true },
       localDurable: true,

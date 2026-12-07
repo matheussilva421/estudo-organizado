@@ -9,6 +9,7 @@ Implementado o reducer puro `deriveSimpleStatus` em `src/js/sync/simple/status.j
 ## TDD e verificações
 
 - **RED:** `npm run test:unit -- tests/unit/simple-status.test.js` falhou antes da implementação ao não resolver o módulo `simple/status.js` ausente.
+- **RED adicional:** a variação `DOMException.name === 'QuotaExceededError'` falhou no detalhe de recuperação; erro bloqueante genérico também precisava de orientação de ação.
 - **GREEN focado:** `npm run test:unit -- tests/unit/simple-status.test.js` — PASS, 7/7.
 - **Regressão focada:** `npm run test:unit -- tests/unit/simple-status.test.js tests/unit/save-status.test.js tests/unit/v1-next-status.test.js` — PASS, 3 arquivos, 36/36.
 - **Sintaxe:** `node --check` para `tests/e2e/simple-ui.spec.js`, `src/js/sync/simple/status.js` e `src/js/sync/sync-status-ui.js` — PASS.
@@ -21,7 +22,7 @@ Implementado o reducer puro `deriveSimpleStatus` em `src/js/sync/simple/status.j
 - `src/js/sync/sync-status-ui.js`
 - `tests/unit/simple-status.test.js`
 - `tests/e2e/simple-ui.spec.js`
-- O hook pré-commit aceito fez bump de cache `10.30 → 10.31` em `src/index.html`, `src/sw.js`, `src/js/sync/sync-diagnostic.js` e `tests/unit/css-architecture.test.js`; essas atualizações foram incluídas no commit.
+- Os hooks pré-commit aceitos fizeram bump de cache `10.30 → 10.31 → 10.32` em `src/index.html`, `src/sw.js`, `src/js/sync/sync-diagnostic.js` e `tests/unit/css-architecture.test.js`; as atualizações geradas foram incluídas nos commits locais T07.
 
 Unidade E2E ainda depende da integração do harness simples à UI; o teste está intencionalmente skipped. Estados simples não foram ligados a eventos de produção, pois T02–T06 mantêm o modo simples restrito ao harness e o fluxo legado como padrão.
 
@@ -29,6 +30,6 @@ Unidade E2E ainda depende da integração do harness simples à UI; o teste est�
 
 - Worktree: `C:\Projetos\estudo-organizado\.worktrees\v1-sync-simplification`.
 - Branch: `codex/v1-sync-simplification`; HEAD antes do T07 `6fe8af91`; `git status` reportava 17 commits à frente de `origin/main` (a conversa indicou 14; registrado aqui conforme o estado medido, sem ampliar o escopo).
-- Espaço livre em C: início `438,431,924,224` bytes; após implementação/testes `438,035,681,280` bytes. Nenhum build, download, temporário volumoso ou arquivo de dados foi produzido.
+- Espaço livre em C: início `438,431,924,224` bytes; medição final após testes/commits `438,299,480,064` bytes. Nenhum build, download, temporário volumoso ou arquivo de dados foi produzido.
 - Nenhuma alteração no checkout principal, backend real, Rules, deploy ou remoto.
 - Commit local: `feat(ui): isolate four sync states from content`.

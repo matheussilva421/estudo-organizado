@@ -53,7 +53,13 @@ function hasDurableLocalData(localDurable) {
 }
 
 function attentionDetail(blockingError, conflicts) {
-  const errorType = String(blockingError?.type || blockingError?.code || '').toLowerCase();
+  const errorType = [
+    typeof blockingError === 'string' ? blockingError : '',
+    blockingError?.type,
+    blockingError?.code,
+    blockingError?.name,
+    blockingError?.message,
+  ].filter(Boolean).join(' ').toLowerCase();
   if (errorType.includes('storage') || errorType.includes('indexeddb') || errorType.includes('quota')) {
     return 'Não foi possível salvar neste dispositivo. Libere espaço e tente novamente.';
   }
@@ -66,6 +72,9 @@ function attentionDetail(blockingError, conflicts) {
   const recovery = blockingError?.recoveryDetail;
   if (typeof recovery === 'string' && recovery.trim()) {
     return recovery.trim().replace(/\s+/g, ' ').slice(0, 140);
+  }
+  if (hasBlockingError(blockingError)) {
+    return 'Não foi possível concluir a operação. Revise e tente novamente.';
   }
   return 'Aguardando confirmação do estado da sincronização.';
 }
