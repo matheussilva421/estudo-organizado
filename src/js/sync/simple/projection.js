@@ -1,4 +1,5 @@
 const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
+const DOMAIN_KINDS = new Set(['editais', 'disciplinas', 'eventos', 'habitos', 'retaFinalBlocos', 'meta', 'tombstones']);
 
 function cloneRecords(records) {
   return Object.fromEntries(Object.entries(records).map(([id, data]) => [
@@ -67,6 +68,9 @@ export function createProjection({ scope, expectedKinds, baseline = null } = {})
     expectedKinds.some(kind => typeof kind !== 'string' || !kind) ||
     new Set(expectedKinds).size !== expectedKinds.length) {
     throw new TypeError('Projection requires unique expected kinds.');
+  }
+  if (expectedKinds.some(kind => !DOMAIN_KINDS.has(kind))) {
+    throw new TypeError('Projection expectedKinds contains a kind that is not a projected domain kind.');
   }
 
   const hasCompleteBaseline = baseline?.complete === true &&
@@ -231,7 +235,7 @@ export function getCompleteness(projection) {
  * T05 and the caller's local state.
  */
 export function toViewState(projection, localUiState) {
-  const viewState = { ...localUiState };
+  const { publicationStaging: _publicationStaging, ...viewState } = localUiState || {};
   for (const kind of projection.expectedKinds) {
     const baselineMatches = projection.baselineProof &&
       sameRecords(projection.data[kind], projection.baselineData[kind]);

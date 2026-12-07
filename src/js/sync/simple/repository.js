@@ -6,6 +6,7 @@ import {
 import { listRecoveryDrafts, reconcileRecoveryDraft, saveRecoveryDraft } from './recovery.js';
 
 const DOMAIN_KINDS = new Set(['editais', 'disciplinas', 'eventos', 'habitos', 'retaFinalBlocos', 'meta', 'tombstones']);
+const WRITE_KINDS = new Set([...DOMAIN_KINDS, 'publicationStaging']);
 const PRIVATE_FIELDS = new Set(['cfToken', 'cloudflareToken', 'token', 'accessToken', 'refreshToken', 'password', 'credential', 'credentials', 'driveFileId', 'lastSync', '_timerStart', 'firestoreSync', 'entitySync', 'ui', 'uiState']);
 const inFlight = new Map();
 const ACK_TIMEOUT_MS = 15_000;
@@ -32,7 +33,7 @@ function validateWrite(write) {
   if (!write || typeof write !== 'object' || Array.isArray(write) || !['create', 'patch', 'delete'].includes(write.action)) {
     throw new TypeError('Simple write requires create, patch, or delete action.');
   }
-  if (!DOMAIN_KINDS.has(write.kind)) throw new TypeError('Unsupported simple domain kind.');
+  if (!WRITE_KINDS.has(write.kind)) throw new TypeError('Unsupported simple domain kind.');
   if ((typeof write.docId !== 'string' && typeof write.docId !== 'number') || !String(write.docId)) {
     throw new TypeError('Simple write requires a document ID.');
   }

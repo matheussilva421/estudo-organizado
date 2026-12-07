@@ -2,34 +2,31 @@
 
 ## Status
 
-**IMPLEMENTED; unit VERIFIED; E2E/Emulator NOT_RUN.** Commit local no worktree `codex/v1-sync-simplification`; sem alteração no checkout principal, push, deploy ou backend real.
+**Implementado; testes unitários relacionados PASS; E2E e Emulator NOT_RUN.** Alterações locais no worktree `codex/v1-sync-simplification`; sem push, deploy ou backend real.
 
 ## Entrega
 
-- `src/js/sync/simple/reta-final.js`: valida payload V1/V2 com os validadores existentes, limita importações novas a 256 blocos, verifica IDs/referências e constrói comandos atômicos para o plano e documentos de blocos. Rejeições não incluem writes; exclusão emite delete real do documento de planejamento. Eventos/sessões e histórico não são incluídos na propriedade do plano.
-- Para lotes acima de 500 escritas ou 9 MiB, devolve `domainPublication` com IDs/hash/manifesto estáveis, comandos de staging, confirmação por digest antes da ativação atômica, abort do staging e limpeza posterior de blocos substituídos.
-- `src/js/views/reta-final-import.js`: valida antes de abrir/confirmar o fluxo de importação, sem trocar o publicador legado.
-- `tests/unit/simple-reta-final.test.js`: oito casos exigidos, incluindo invalidação em replace, limite sem mutação, plano existente acima de 256 blocos, histórico, interrupção, não ressurreição e IDs determinísticos.
-- Scaffolds: `tests/e2e/simple-reta-final.spec.js` para A→delete→B/reload/segundo cliente com projeção sintética; `tests/emulator/simple-reta-final.test.js` para publicação, regras, leitura subsequente por segundo contexto e isolamento de UID.
+- `src/js/sync/simple/reta-final.js` valida imports V1/V2 antes de gerar comandos, aplica o limite de 256 blocos para novas importações e preserva planos preexistentes maiores. Constrói comandos coerentes para planejamento e blocos; exclusão usa delete real; sessões, eventos existentes e histórico não pertencentes ao plano não são apagados.
+- Publicações acima do limite de batch usam manifesto e documentos em `publicationStaging`, isolados dos kinds projetados e assinados pelo domínio. A ativação exige recibos confirmados e leitura/verificação do manifesto e de cada estágio; promove blocos e ponteiro atomicamente e só emite `delete` para o staging. Abort descarta staging. A limpeza de blocos substituídos ocorre após a ativação.
+- IDs derivados de eventos são determinísticos por `planId` e `blockId`; materialização simple preserva IDs/blocos e evita duplicação após retry/reload, sem alterar geração de IDs no modo legado.
+- `projection.js` rejeita kinds não projetados e omite `publicationStaging` da view local. `repository.js` permite escrita do staging, mas não assinatura ou projeção como domínio.
+- `views/reta-final-import.js` valida antes de mutar o fluxo legado. Scaffolds reais foram adicionados para E2E e Firestore Emulator com troca A→delete→B, reload/segundo cliente e Rules.
 
 ## Verificações
 
-- RED: teste focado inicialmente falhou porque o módulo ainda não existia; após implementação, as oito invariantes passaram.
-- PASS `npm run test:unit -- tests/unit/simple-reta-final.test.js`: 8/8.
-- PASS `npm run test:unit -- tests/unit/simple-reta-final.test.js tests/unit/reta-final-import-view.test.js tests/unit/reta-final-portable.test.js tests/unit/reta-final-core.test.js tests/unit/reta-final-commit.test.js tests/unit/reta-final-draft-store.test.js tests/unit/reta-final-history-store.test.js`: 7 arquivos, 108/108.
-- PASS `npm run test:unit -- tests/unit/simple-reta-final.test.js tests/unit/reta-final-import-view.test.js tests/unit/reta-final-portable.test.js`: 3 arquivos, 24/24.
-- **NOT_RUN E2E** `npm run test:e2e:release -- tests/e2e/simple-reta-final.spec.js`: execução iniciada, mas não produziu resultado antes de ser interrompida pelo usuário. O scaffold não foi aprovado como E2E.
-- **NOT_RUN Emulator** `npm run test:rules -- tests/emulator/simple-reta-final.test.js`: sem `FIRESTORE_EMULATOR_HOST`; Vitest marcou o caso skipped (1 teste, 1 skipped). Nenhuma alegação de validação de Rules.
-- `git diff --check`: PASS antes das últimas edições de relatório/scaffold; repetir imediatamente antes do commit.
+- PASS `npm run test:unit -- tests/unit/simple-reta-final.test.js tests/unit/reta-final-import-view.test.js tests/unit/reta-final-portable.test.js`: 3 arquivos, 26/26 testes.
+- Os unitários cobrem os oito casos exigidos, IDs de eventos estáveis após retry/reload e isolamento de `publicationStaging` da projeção, view e subscribe de domínio.
+- **NOT_RUN E2E**: scaffold presente em `tests/e2e/simple-reta-final.spec.js`; não executado nesta rodada focada, portanto reload e segundo cliente não foram validados no navegador.
+- **NOT_RUN Emulator**: scaffold presente em `tests/emulator/simple-reta-final.test.js`; `FIRESTORE_EMULATOR_HOST` não está configurado. As Rules e sincronização entre clientes não foram verificadas em Emulator.
+- PASS `git diff --check` nesta rodada.
 
-## Limitações
+## Limitações e riscos
 
-- A publicação por estágios exige que o chamador aguarde confirmações com os digests esperados e só então submeta o comando retornado por `afterStagesConfirmed`. A limpeza de registros antigos é uma etapa posterior à ativação e pode ficar pendente sem tornar o plano parcial visível.
-- O teste `stable_block_event_ids` verifica repetibilidade de IDs dos blocos importados e ausência de writes de eventos. A geração local de IDs para eventos derivados não foi alterada nem validada nesta tarefa; esse requisito permanece pendente.
-- E2E e Emulator precisam ser executados em ambientes com Chromium e Firestore Emulator disponíveis; os scaffolds ainda não comprovam sincronização real entre dispositivos.
-- Espaço livre C: observado em aproximadamente 410 GiB durante o trabalho. Foram criados apenas arquivos de código, testes e este relatório; nenhum banco, download ou artefato de build volumoso.
+- O chamador deve persistir todos os comandos de stage e o manifesto, coletar recibos confirmados com digests correspondentes, fornecer leitor staged e submeter o comando de ativação retornado. A leitura/validação é assíncrona por natureza.
+- A promoção permanece atômica em um batch Firestore e é rejeitada se exceder os limites; cenários de Emulator/E2E permanecem sem validação nesta rodada.
 
-## Git
+## Git e higiene
 
-- Branch: `codex/v1-sync-simplification`, inicialmente 13 commits à frente de `origin/main` (estado esperado por T01–T05).
-- Commit local: `feat(sync): preserve coherent plan import and replacement`.
+- Branch `codex/v1-sync-simplification`; mudanças sobre o commit T06 local anterior, sem modificar o checkout principal.
+- Sem artefatos volumosos, banco copiado, temporários removidos ou dados alterados.
+- Commit local: `fix(sync): isolate reta final publication staging`. O hook aceito atualizou o cache de 10.28 para 10.29.

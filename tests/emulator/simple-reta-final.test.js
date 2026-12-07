@@ -68,7 +68,7 @@ service cloud.firestore {
     match /users/{uid}/v1SimpleNamespaces/{generation}/{kind}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == uid
         && generation == 'synthetic-generation'
-        && kind in ['meta', 'retaFinalBlocos', 'eventos'];
+        && kind in ['meta', 'retaFinalBlocos', 'eventos', 'publicationStaging'];
     }
   }
 }`;
@@ -136,6 +136,7 @@ describe('simple Reta Final against Firestore Emulator rules', () => {
       projection: { complete: true, data: normalizeStateRecords({ planejamento: oldLarge }) },
     });
     expect(replacement.kind).toBe('domainPublication');
+    await expect(firstRepository.submit(replacement.stageManifest)).resolves.toMatchObject({ status: 'confirmed' });
     for (const stage of replacement.stage) {
       await expect(firstRepository.submit(stage)).resolves.toMatchObject({ status: 'confirmed' });
     }
@@ -146,7 +147,9 @@ describe('simple Reta Final against Firestore Emulator rules', () => {
         intentId: stage.intentId, status: 'confirmed', digest: replacement.manifest.stages[index].digest,
       })),
     ];
-    const activation = replacement.activate.afterStagesConfirmed(receipts);
+    const activation = await replacement.activate.afterStagesConfirmed(
+      receipts, async docId => getDoc(path('publicationStaging', docId)),
+    );
     expect(activation.writes).toEqual(expect.arrayContaining([
       expect.objectContaining({ action: 'create', kind: 'meta', docId: 'planejamento' }),
     ]));
