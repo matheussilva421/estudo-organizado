@@ -235,6 +235,26 @@ function applyPillRender() {
   updatePopoverRows();
 }
 
+/** Update only the compact, accessible status label; leave app content untouched. */
+export function renderSyncIndicator(model) {
+  const label = document.getElementById("sync-pill-label");
+  if (!label || typeof model?.label !== "string") return false;
+
+  label.textContent = model.label;
+  label.setAttribute("role", "status");
+  label.setAttribute("aria-live", "polite");
+  label.setAttribute("aria-atomic", "true");
+
+  const pill = document.getElementById("sync-pill");
+  if (pill) {
+    const accessibleText = [model.label, model.detail]
+      .filter((value) => typeof value === "string" && value.trim())
+      .join(". ");
+    pill.setAttribute("aria-label", accessibleText);
+  }
+  return true;
+}
+
 function formatTime(ts) {
   if (!ts) return null;
   try {
