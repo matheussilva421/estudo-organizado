@@ -1,0 +1,361 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest';
+import { createSimpleRepository } from '../../src/js/sync/simple/repository.js';
+import { createTransactionalIdb } from './reta-final-draft-idb-helper.js';
+
+function memoryRecovery(backing = new Map()) {
+  const saved = [];
+  return {
+    backing,
+    saved,
+    async saveRecoveryDraft(command) {
+      saved.push(structuredClone(command));
+      const key = `${command.uid}:${command.intentId}`;
+      const previous = backing.get(key);
+      if (previous && JSON.stringify(previous.command) !== JSON.stringify(command)) {
+        throw new Error('intentId already belongs to a different command');
+      }
+      backing.set(key, { uid: command.uid, intentId: command.intentId, command });
+    },
+    async reconcileRecoveryDraft(intentId, evidence) {
+      if (evidence?.status === 'acknowledged') {
+        for (const [key, draft] of backing) {
+          if (draft.intentId === intentId) backing.delete(key);
+        }
+      }
+      return { status: 'reconciled' };
+    },
+    async listRecoveryDrafts(scope) {
+      return [...backing.values()].filter(draft => draft.uid === scope.uid);
+    },
+  };
+}
+
+function memoryFirestore({ afterWrite } = {}) {
+  const documents = new Map();
+  const writes = [];
+  const listeners = new Map();
+  let writeGate = null;
+
+  const sdk = {
+    doc: (_db, ...segments) => ({ path: segments.join('/') }),
+    collection: (_db, ...segments) => ({ path: segments.join('/') }),
+    async setDoc(ref, data) {
+      writes.push({ action: 'create', path: ref.path });
+      if (writeGate) await writeGate;
+      documents.set(ref.path, structuredClone(data));
+      await afterWrite?.(ref, data);
+    },
+    async updateDoc(ref, changes) {
+      writes.push({ action: 'patch', path: ref.path });
+      if (!documents.has(ref.path)) throw new Error('document does not exist');
+      documents.set(ref.path, { ...documents.get(ref.path), ...structuredClone(changes) });
+    },
+    async deleteDoc(ref) {
+      writes.push({ action: 'delete', path: ref.path });
+      documents.delete(ref.path);
+    },
+    async getDoc(ref) {
+      const value = documents.get(ref.path);
+      return {
+        id: ref.path.split('/').at(-1),
+        exists: () => value !== undefined,
+        data: () => value === undefined ? undefined : structuredClone(value),
+      };
+    },
+    writeBatch() {
+      const operations = [];
+      return {
+        set(ref, data) { operations.push(() => sdk.setDoc(ref, data)); return this; },
+        update(ref, changes) { operations.push(() => sdk.updateDoc(ref, changes)); return this; },
+        delete(ref) { operations.push(() => sdk.deleteDoc(ref)); return this; },
+        async commit() { for (const operation of operations) await operation(); },
+      };
+    },
+    onSnapshot(ref, next, onError) {
+      listeners.set(ref.path, { next, onError });
+      next({
+        docs: [],
+        docChanges: () => [],
+        metadata: { fromCache: false, hasPendingWrites: false },
+      });
+      return () => listeners.delete(ref.path);
+    },
+    async waitForPendingWrites() {},
+  };
+
+  return {
+    documents,
+    writes,
+    listeners,
+    sdk,
+    set writeGate(value) { writeGate = value; },
+  };
+}
+
+function command(overrides = {}) {
+  return {
+    intentId: 'intent-1',
+    action: 'create',
+    kind: 'eventos',
+    docId: 'event-1',
+    data: { id: 'event-1', title: 'Original', notes: 'keep me' },
+    ...overrides,
+  };
+}
+
+function repository({ backend = memoryFirestore(), recovery = memoryRecovery(), scope = {
+  uid: 'user-a', generation: 'gen-7', epoch: 1,
+} } = {}) {
+  return {
+    backend,
+    recovery,
+    instance: createSimpleRepository({
+      db: { name: 'test-db' },
+      scope,
+      recovery,
+      firestore: backend.sdk,
+    }),
+  };
+}
+
+describe('simple document repository', () => {
+  it('patch_independent_fields_survive', async () => {
+    const { backend, instance } = repository();
+    await instance.submit(command());
+    await instance.submit(command({
+      intentId: 'intent-title', action: 'patch', changes: { title: 'Updated' }, data: undefined,
+    }));
+    await instance.submit(command({
+      intentId: 'intent-notes', action: 'patch', changes: { notes: 'still here' }, data: undefined,
+    }));
+
+    expect([...backend.documents.values()]).toEqual([
+      { id: 'event-1', title: 'Updated', notes: 'still here' },
+    ]);
+    expect(backend.writes.map(write => write.action)).toEqual(['create', 'patch', 'patch']);
+  });
+
+  it('stable_intent_id_on_retry', async () => {
+    let failOnce = true;
+    const backend = memoryFirestore({ afterWrite: async () => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error('permission-denied');
+      }
+    } });
+    const { instance, recovery } = repository({ backend });
+    const intent = command();
+
+    await expect(instance.submit(intent)).resolves.toMatchObject({ status: 'rejected', intentId: 'intent-1' });
+    const beforeRetry = await recovery.listRecoveryDrafts({ uid: 'user-a' });
+    await instance.submit(intent);
+
+    expect(beforeRetry).toHaveLength(1);
+    expect(beforeRetry[0].intentId).toBe('intent-1');
+    expect(backend.writes.map(write => write.path)).toEqual([
+      'users/user-a/v1SimpleNamespaces/gen-7/eventos/event-1',
+      'users/user-a/v1SimpleNamespaces/gen-7/eventos/event-1',
+    ]);
+  });
+
+  it('deleted_record_not_recreated_by_patch', async () => {
+    const { backend, instance } = repository();
+    await instance.submit(command());
+    await instance.submit(command({ intentId: 'intent-delete', action: 'delete', data: undefined }));
+
+    await expect(instance.submit(command({
+      intentId: 'intent-late-patch', action: 'patch', changes: { title: 'Resurrected' }, data: undefined,
+    }))).resolves.toMatchObject({ status: 'rejected', intentId: 'intent-late-patch' });
+
+    expect(backend.documents.size).toBe(0);
+    expect(backend.writes.map(write => write.action)).toEqual(['create', 'delete', 'patch']);
+  });
+
+  it('subscribe_never_writes', async () => {
+    const { backend, instance } = repository();
+    const deltas = [];
+    const stop = instance.subscribe('eventos', delta => deltas.push(delta));
+    const listener = backend.listeners.get(
+      'users/user-a/v1SimpleNamespaces/gen-7/eventos',
+    );
+    listener.next({
+      docs: [{ id: 'event-2', data: () => ({ id: 'event-2', title: 'Remote' }) }],
+      docChanges: () => [{
+        type: 'added',
+        doc: { id: 'event-2', data: () => ({ id: 'event-2', title: 'Remote' }) },
+      }],
+      metadata: { fromCache: false, hasPendingWrites: false },
+    });
+    stop();
+
+    expect(deltas).toHaveLength(2);
+    expect(deltas[1]).toMatchObject({ kind: 'eventos', changes: [{ type: 'added', id: 'event-2' }] });
+    expect(backend.writes).toEqual([]);
+  });
+
+  it('reject_after_reload_preserves_intent', async () => {
+    const backing = new Map();
+    const recovery = memoryRecovery(backing);
+    const backend = memoryFirestore({ afterWrite: async () => { throw new Error('permission-denied'); } });
+    const first = repository({ backend, recovery });
+    await expect(first.instance.submit(command())).resolves.toMatchObject({ status: 'rejected' });
+
+    const reloaded = repository({ backend, recovery: memoryRecovery(backing) });
+    const drafts = await reloaded.recovery.listRecoveryDrafts({ uid: 'user-a' });
+
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0].command).toMatchObject({ intentId: 'intent-1', docId: 'event-1' });
+  });
+
+  it('ambiguous_ack_does_not_create_new_id', async () => {
+    let loseAck = true;
+    const backend = memoryFirestore({ afterWrite: async () => {
+      if (loseAck) {
+        loseAck = false;
+        throw new Error('unavailable: acknowledgement lost');
+      }
+    } });
+    const { instance, recovery } = repository({ backend });
+    const intent = command();
+
+    await expect(instance.submit(intent)).resolves.toMatchObject({ status: 'unknown', intentId: 'intent-1' });
+    expect(await recovery.listRecoveryDrafts({ uid: 'user-a' })).toHaveLength(1);
+    await instance.submit(intent);
+
+    expect(backend.documents.size).toBe(1);
+    expect([...backend.documents.keys()]).toEqual([
+      'users/user-a/v1SimpleNamespaces/gen-7/eventos/event-1',
+    ]);
+  });
+
+  it('local_storage_failure_not_saved', async () => {
+    const backend = memoryFirestore();
+    const recovery = memoryRecovery();
+    recovery.saveRecoveryDraft = async () => { throw new Error('IndexedDB quota exceeded'); };
+    const { instance } = repository({ backend, recovery });
+
+    await expect(instance.submit(command())).resolves.toMatchObject({ status: 'rejected', localRecoveryFailed: true });
+    expect(backend.writes).toEqual([]);
+    expect(backend.documents.size).toBe(0);
+  });
+
+  it('duplicate_submit_single_intent', async () => {
+    const backend = memoryFirestore();
+    let release;
+    backend.writeGate = new Promise(resolve => { release = resolve; });
+    const { instance } = repository({ backend });
+
+    const first = instance.submit(command());
+    const duplicate = instance.submit(command());
+    await Promise.resolve();
+    expect(backend.writes).toHaveLength(1);
+    release();
+    await expect(Promise.all([first, duplicate])).resolves.toBeDefined();
+  });
+
+  it('timeout_keeps_pending_intent_and_deduplicates_until_sdk_settles', async () => {
+    vi.useFakeTimers();
+    try {
+      const backend = memoryFirestore();
+      let release;
+      backend.writeGate = new Promise(resolve => { release = resolve; });
+      const { instance, recovery } = repository({ backend });
+      const intent = command();
+      const first = instance.submit(intent);
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(15_001);
+      await expect(first).resolves.toMatchObject({ status: 'pending', intentId: 'intent-1' });
+
+      const retry = instance.submit(intent);
+      await Promise.resolve();
+      expect(backend.writes).toHaveLength(1);
+      expect(await recovery.listRecoveryDrafts({ uid: 'user-a' })).toHaveLength(1);
+      release();
+      await expect(retry).resolves.toMatchObject({ status: 'pending' });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(await recovery.listRecoveryDrafts({ uid: 'user-a' })).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('empty_patch_is_a_no_op', async () => {
+    const { backend, instance, recovery } = repository();
+    await expect(instance.submit(command({
+      intentId: 'empty-patch', action: 'patch', changes: {}, data: undefined,
+    }))).resolves.toMatchObject({ status: 'confirmed', noOp: true });
+
+    expect(backend.writes).toEqual([]);
+    expect(await recovery.listRecoveryDrafts({ uid: 'user-a' })).toEqual([]);
+  });
+
+  it('coherent_batch_commits_all_document_changes', async () => {
+    const { backend, instance } = repository();
+    await instance.submit({
+      intentId: 'coherent-event-and-habit',
+      writes: [
+        { action: 'create', kind: 'eventos', docId: 'event-batch', data: { id: 'event-batch' } },
+        { action: 'create', kind: 'habitos', docId: 'habit-batch', data: { id: 'habit-batch' } },
+      ],
+    });
+
+    expect([...backend.documents.keys()].sort()).toEqual([
+      'users/user-a/v1SimpleNamespaces/gen-7/eventos/event-batch',
+      'users/user-a/v1SimpleNamespaces/gen-7/habitos/habit-batch',
+    ]);
+    expect(backend.writes.map(write => write.action)).toEqual(['create', 'create']);
+  });
+
+  it('recovery_is_durable_uid_scoped_and_clears_only_with_evidence', async () => {
+    const indexedDb = createTransactionalIdb({ version: 0 });
+    globalThis.indexedDB = indexedDb.indexedDB;
+    try {
+      vi.resetModules();
+      let recovery = await import('../../src/js/sync/simple/recovery.js');
+      const draft = {
+        uid: 'user-a', generation: 'gen-7', intentId: 'intent-durable',
+        action: 'create', kind: 'eventos', docId: 'event-durable',
+        data: { id: 'event-durable', title: 'Recover me' },
+      };
+      await recovery.saveRecoveryDraft(draft);
+      await recovery.saveRecoveryDraft(draft);
+
+      vi.resetModules();
+      recovery = await import('../../src/js/sync/simple/recovery.js');
+      expect(await recovery.listRecoveryDrafts({ uid: 'user-b' })).toEqual([]);
+      expect(await recovery.listRecoveryDrafts({ uid: 'user-a' })).toMatchObject([
+        { uid: 'user-a', intentId: 'intent-durable', command: { docId: 'event-durable' } },
+      ]);
+      await expect(recovery.reconcileRecoveryDraft('intent-durable', {
+        uid: 'user-a', status: 'unverified',
+      })).resolves.toMatchObject({ status: 'preserved' });
+      expect(await recovery.listRecoveryDrafts({ uid: 'user-a' })).toHaveLength(1);
+      await recovery.reconcileRecoveryDraft('intent-durable', {
+        uid: 'user-a', status: 'equivalent', verified: true,
+      });
+      expect(await recovery.listRecoveryDrafts({ uid: 'user-a' })).toEqual([]);
+    } finally {
+      delete globalThis.indexedDB;
+      vi.resetModules();
+    }
+  });
+
+  it('sensitive_or_ui_only_fields_are_not_recoverable_or_uploaded', async () => {
+    const { backend, recovery, instance } = repository();
+    await instance.submit(command({
+      data: {
+        id: 'event-1', title: 'Domain data', _timerStart: 123,
+        driveFileId: 'private-drive-id', cfToken: 'private-token',
+      },
+    }));
+    const [remote] = backend.documents.values();
+    const [draft] = await recovery.listRecoveryDrafts({ uid: 'user-a' });
+
+    expect([...backend.documents.values()]).toEqual([{ id: 'event-1', title: 'Domain data' }]);
+    expect(recovery.saved[0].data).toEqual({ id: 'event-1', title: 'Domain data' });
+  });
+});

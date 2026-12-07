@@ -1,0 +1,198 @@
+import {
+  collection as sdkCollection, deleteDoc as sdkDeleteDoc, doc as sdkDoc,
+  onSnapshot as sdkOnSnapshot, setDoc as sdkSetDoc, updateDoc as sdkUpdateDoc,
+  waitForPendingWrites as sdkWaitForPendingWrites, writeBatch as sdkWriteBatch,
+} from '../../../vendor/firebase-client.bundle.js?v=8.37';
+import { listRecoveryDrafts, reconcileRecoveryDraft, saveRecoveryDraft } from './recovery.js';
+
+const DOMAIN_KINDS = new Set(['editais', 'disciplinas', 'eventos', 'habitos', 'retaFinalBlocos', 'meta', 'tombstones']);
+const PRIVATE_FIELDS = new Set(['cfToken', 'cloudflareToken', 'token', 'accessToken', 'refreshToken', 'password', 'credential', 'credentials', 'driveFileId', 'lastSync', '_timerStart', 'firestoreSync', 'entitySync', 'ui', 'uiState']);
+const inFlight = new Map();
+const ACK_TIMEOUT_MS = 15_000;
+
+function cleanData(value) {
+  if (Array.isArray(value)) return value.map(cleanData);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value)
+    .filter(([key]) => !PRIVATE_FIELDS.has(key) && !/(?:token|credential|password|secret)/i.test(key))
+    .map(([key, item]) => [key, cleanData(item)]));
+}
+
+function validateScope(scope) {
+  const generation = scope?.generation ?? scope?.generationId ??
+    (scope?.epoch == null ? null : String(scope.epoch));
+  if (typeof scope?.uid !== 'string' || !scope.uid || typeof generation !== 'string' || !generation) {
+    throw new TypeError('Simple repository requires a UID and generation scope.');
+  }
+  if (scope.uid.includes('/') || generation.includes('/')) throw new TypeError('UID and generation must be path segments.');
+  return { uid: scope.uid, generation };
+}
+
+function validateWrite(write) {
+  if (!write || typeof write !== 'object' || Array.isArray(write) || !['create', 'patch', 'delete'].includes(write.action)) {
+    throw new TypeError('Simple write requires create, patch, or delete action.');
+  }
+  if (!DOMAIN_KINDS.has(write.kind)) throw new TypeError('Unsupported simple domain kind.');
+  if ((typeof write.docId !== 'string' && typeof write.docId !== 'number') || !String(write.docId)) {
+    throw new TypeError('Simple write requires a document ID.');
+  }
+  if (String(write.docId).includes('/')) throw new TypeError('Document ID must be a path segment.');
+  if (write.action === 'create' && (!write.data || typeof write.data !== 'object' || Array.isArray(write.data))) {
+    throw new TypeError('Create command requires domain data.');
+  }
+  if (write.action === 'patch' && (!write.changes || typeof write.changes !== 'object' || Array.isArray(write.changes))) {
+    throw new TypeError('Patch command requires changed fields.');
+  }
+  return { ...write, docId: String(write.docId) };
+}
+
+function validateCommand(command, scope) {
+  if (!command || typeof command !== 'object' || Array.isArray(command) || typeof command.intentId !== 'string' || !command.intentId) {
+    throw new TypeError('Simple repository command requires intentId.');
+  }
+  if (command.uid !== undefined && command.uid !== scope.uid) throw new Error('Command UID does not match active scope.');
+  if (command.generation !== undefined && command.generation !== scope.generation) throw new Error('Command generation does not match active scope.');
+  if (Object.hasOwn(command, 'writes')) {
+    if (!Array.isArray(command.writes) || command.writes.length === 0) throw new TypeError('Batch writes must be a non-empty array.');
+    return {
+      ...command,
+      uid: scope.uid,
+      generation: scope.generation,
+      writes: command.writes.map(write => {
+        const clean = validateWrite(write);
+        if (clean.action === 'create') clean.data = cleanData(clean.data);
+        if (clean.action === 'patch') clean.changes = cleanData(clean.changes);
+        return clean;
+      }),
+    };
+  }
+  const write = validateWrite(command);
+  if (write.action === 'create') write.data = cleanData(write.data);
+  if (write.action === 'patch') write.changes = cleanData(write.changes);
+  return { ...write, uid: scope.uid, generation: scope.generation };
+}
+
+function result(status, intentId, extra = {}) { return { status, intentId, ...extra }; }
+function classify(error) {
+  const code = `${error?.code || ''} ${error?.message || ''}`.toLowerCase();
+  if (['permission-denied', 'invalid-argument', 'failed-precondition', 'not-found', 'does not exist', 'already-exists', 'unauthenticated', 'resource-exhausted'].some(x => code.includes(x))) return 'rejected';
+  return 'unknown';
+}
+
+export function createSimpleRepository({ db, scope: inputScope, recovery = { saveRecoveryDraft, reconcileRecoveryDraft, listRecoveryDrafts }, firestore = null } = {}) {
+  if (!db) throw new TypeError('Simple repository requires the Firebase singleton database.');
+  const scope = validateScope(inputScope);
+  const sdk = firestore || { collection: sdkCollection, deleteDoc: sdkDeleteDoc, doc: sdkDoc,
+    onSnapshot: sdkOnSnapshot, setDoc: sdkSetDoc, updateDoc: sdkUpdateDoc,
+    waitForPendingWrites: sdkWaitForPendingWrites, writeBatch: sdkWriteBatch };
+  const refFor = write => sdk.doc(db, 'users', scope.uid, 'v1SimpleNamespaces', scope.generation, write.kind, write.docId);
+
+  async function writeOne(write) {
+    const ref = refFor(write);
+    if (write.action === 'create') return sdk.setDoc(ref, cleanData(write.data));
+    if (write.action === 'patch') return sdk.updateDoc(ref, cleanData(write.changes));
+    return sdk.deleteDoc(ref);
+  }
+
+  async function perform(command) {
+    if (Object.hasOwn(command, 'writes')) {
+      const batch = sdk.writeBatch(db);
+      for (const write of command.writes) {
+        const ref = refFor(write);
+        if (write.action === 'create') batch.set(ref, cleanData(write.data));
+        else if (write.action === 'patch') batch.update(ref, cleanData(write.changes));
+        else batch.delete(ref);
+      }
+      return batch.commit();
+    }
+    if (command.action === 'patch' && Object.keys(command.changes).length === 0) return;
+    return writeOne(command);
+  }
+
+  async function submit(input) {
+    const command = validateCommand(input, scope);
+    const key = `${scope.uid}\u0000${command.intentId}`;
+    if (inFlight.has(key)) {
+      const current = inFlight.get(key);
+      if (current.fingerprint !== JSON.stringify(command)) return result('rejected', command.intentId, { error: new Error('intentId already belongs to another command.') });
+      return current.promise;
+    }
+    if (!Object.hasOwn(command, 'writes') && command.action === 'patch' && Object.keys(command.changes).length === 0) {
+      return result('confirmed', command.intentId, { noOp: true });
+    }
+    let resolvePending;
+    const pending = new Promise(resolve => { resolvePending = resolve; });
+    const entry = { fingerprint: JSON.stringify(command), promise: pending, hold: false };
+    inFlight.set(key, entry);
+    void (async () => {
+      try { await recovery.saveRecoveryDraft(command); }
+      catch (error) {
+        resolvePending(result('rejected', command.intentId, { error, localRecoveryFailed: true }));
+        return;
+      }
+      let writeOutcome;
+      let writePromise;
+      try {
+        writePromise = Promise.resolve(perform(command));
+        let timeoutId;
+        const timeout = new Promise(resolve => {
+          timeoutId = setTimeout(() => resolve({ timeout: true }), ACK_TIMEOUT_MS);
+        });
+        writeOutcome = await Promise.race([
+          writePromise.then(() => ({ confirmed: true }), error => ({ error })),
+          timeout,
+        ]);
+        clearTimeout(timeoutId);
+      } catch (error) {
+        resolvePending(result(classify(error), command.intentId, { error }));
+        return;
+      }
+      if (writeOutcome.timeout) {
+        entry.hold = true;
+        const releaseIntent = async () => {
+          if (inFlight.get(key) === entry) inFlight.delete(key);
+        };
+        void writePromise.then(async () => {
+          try {
+            await recovery.reconcileRecoveryDraft(command.intentId, {
+              uid: scope.uid, status: 'acknowledged', verified: true, source: 'late-firestore-write-ack',
+            });
+          } catch { /* keep the durable draft if local reconciliation fails */ }
+          await releaseIntent();
+        }, releaseIntent);
+        resolvePending(result('pending', command.intentId));
+        return;
+      }
+      if (writeOutcome.error) {
+        resolvePending(result(classify(writeOutcome.error), command.intentId, { error: writeOutcome.error }));
+        return;
+      }
+      try {
+        await recovery.reconcileRecoveryDraft(command.intentId, { uid: scope.uid, status: 'acknowledged', verified: true, source: 'firestore-write-ack' });
+        resolvePending(result('confirmed', command.intentId));
+      } catch (error) {
+        resolvePending(result('confirmed', command.intentId, { recoveryPending: true, recoveryError: error }));
+      }
+    })().finally(() => {
+      if (!entry.hold && inFlight.get(key) === entry) inFlight.delete(key);
+    });
+    return pending;
+  }
+
+  function subscribe(kind, callback) {
+    if (!DOMAIN_KINDS.has(kind) || typeof callback !== 'function') throw new TypeError('Subscription requires an allowlisted kind and callback.');
+    const ref = sdk.collection(db, 'users', scope.uid, 'v1SimpleNamespaces', scope.generation, kind);
+    return sdk.onSnapshot(ref, snapshot => callback({
+      uid: scope.uid, generation: scope.generation, kind,
+      changes: (snapshot.docChanges?.() || []).map(change => ({ type: change.type, id: change.doc.id,
+        data: change.type === 'removed' ? undefined : cleanData(change.doc.data()) })),
+      metadata: { fromCache: snapshot.metadata?.fromCache ?? null, hasPendingWrites: snapshot.metadata?.hasPendingWrites === true },
+    }), error => callback({ uid: scope.uid, generation: scope.generation, kind, error }));
+  }
+
+  return {
+    submit,
+    subscribe,
+    async confirmPending() { await sdk.waitForPendingWrites(db); },
+  };
+}
