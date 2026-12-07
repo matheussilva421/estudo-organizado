@@ -41,3 +41,13 @@
 - `git diff --check` e commit local desta correção registrados após a validação final.
 - Hook de pre-commit aceito: bump automático do cache 10.29 → 10.30, incluído no commit.
 - Limitação: a regra candidata pressupõe o documento `v1SimpleControl/current` no formato usado pelo scaffold; não foi validado contra backend nem Rules publicadas.
+
+## Correção T06 — round 3
+
+- Removido `publicationStaging` das allowlists e `typeMatches` de `v1SyncNamespaces`; o kind permanece apenas no namespace simple, fora da projeção e das assinaturas de domínio.
+- `v1SimpleControl/current` agora é legível pelo owner; create/update exigem custom claim autenticada `admin == true`. Create inicia em `legacy`; updates só aceitam `legacy → maintenance → simple`, preservando `schemaVersion` e `generationId`; delete é negado. O cliente comum não provisiona nem promove o controle.
+- A criação real do control é uma etapa administrativa de T13/T15; o app não faz auto-provisionamento. A regra do namespace simple exige o estado `simple` e a mesma geração do control.
+- O scaffold Emulator usa o arquivo local `firestore.rules` e cobre: owner sem control não grava staging nem cria/promove control; operador admin provisiona/transiciona; owner ativo grava staging; geração diferente e outro UID são negados.
+- PASS `npm run test:unit -- tests/unit/simple-reta-final.test.js tests/unit/reta-final-start-timer.test.js tests/unit/reta-final-events.test.js tests/unit/reta-final-core.test.js tests/unit/reta-final-import-view.test.js tests/unit/reta-final-portable.test.js`: 6 arquivos, 101/101.
+- **NOT_RUN Emulator/Rules** `npm run test:rules -- tests/emulator/simple-reta-final.test.js`: 1 teste skipped porque `FIRESTORE_EMULATOR_HOST` não está configurado; a avaliação das Rules continua sem execução real.
+- `git diff --check` e commit local desta rodada registrados após a validação.

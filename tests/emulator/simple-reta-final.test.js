@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assertFails, initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { collection, doc, getDoc, setDoc, writeBatch } from 'firebase/firestore';
+import { collection, doc, getDoc, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { readFile } from 'node:fs/promises';
 import { createSimpleRepository } from '../../src/js/sync/simple/repository.js';
 import { buildPlanCommand } from '../../src/js/sync/simple/reta-final.js';
@@ -89,11 +89,26 @@ describe('simple Reta Final against Firestore Emulator rules', () => {
     const firstRepository = repository(firstDb, uid);
     const scope = { uid, generation: 'synthetic-generation' };
     const path = (kind, id) => doc(secondDb, 'users', uid, 'v1SimpleNamespaces', scope.generation, kind, id);
-    await environment.withSecurityRulesDisabled(async context => {
-      await setDoc(doc(context.firestore(), 'users', uid, 'v1SimpleControl', 'current'), {
-        schemaVersion: 1, generationId: scope.generation, state: 'active',
-      });
-    });
+    const control = doc(secondDb, 'users', uid, 'v1SimpleControl', 'current');
+    const stageId = `retaFinalPublication:rfpub_${'a'.repeat(64)}:stage:0`;
+    const unprovisionedStage = {
+      contract: 'simple.reta-final-publication-stage.v1',
+      publicationId: `rfpub_${'a'.repeat(64)}`, planId: 'plan-rules', revision: 1, index: 0,
+      blockIds: ['block-rules'], blocks: [{ id: 'block-rules' }], digest: 'b'.repeat(64),
+    };
+    await assertFails(setDoc(control, {
+      schemaVersion: 1, generationId: scope.generation, state: 'legacy',
+    }));
+    await assertFails(setDoc(path('publicationStaging', stageId), unprovisionedStage));
+    const adminDb = environment.authenticatedContext('synthetic-admin', { admin: true }).firestore();
+    const adminControl = doc(adminDb, 'users', uid, 'v1SimpleControl', 'current');
+    await setDoc(adminControl, { schemaVersion: 1, generationId: scope.generation, state: 'legacy' });
+    await assertFails(updateDoc(control, { state: 'simple' }));
+    await assertFails(updateDoc(adminControl, { generationId: 'other-generation' }));
+    await updateDoc(adminControl, { state: 'maintenance' });
+    await updateDoc(adminControl, { state: 'simple' });
+    await setDoc(path('publicationStaging', stageId), unprovisionedStage);
+    expect((await getDoc(path('publicationStaging', stageId))).exists()).toBe(true);
     await assertFails(setDoc(path('publicationStaging', 'malformed-stage'), {
       contract: 'simple.reta-final-publication-stage.v1', publicationId: 'not-a-stable-id',
     }));

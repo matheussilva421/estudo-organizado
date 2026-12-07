@@ -509,15 +509,14 @@ service cloud.firestore {
           && manifest.schemaVersion == 1 && manifest.generationId == generation && manifest.state == 'active';
       }
       function knownCollection(c) {
-        return c in ['editais', 'disciplinas', 'eventos', 'habitos', 'retaFinalBlocos', 'meta', 'tombstones', 'publicationStaging'];
+        return c in ['editais', 'disciplinas', 'eventos', 'habitos', 'retaFinalBlocos', 'meta', 'tombstones'];
       }
       function typeMatches(c, t) {
         return t is string && t.toUtf8().size() <= 128 && (
           (c == 'editais' && t == 'edital') || (c == 'disciplinas' && t == 'disciplina')
           || (c == 'eventos' && t == 'evento') || (c == 'retaFinalBlocos' && t == 'retaFinalBloco')
           || (c == 'meta' && t == 'meta') || (c == 'habitos' && t.matches('habito[.][^:]+'))
-          || (c == 'tombstones' && t.matches('tombstone[.](syncTombstones|config[.]entityTombstones)[.][^:]+'))
-          || (c == 'publicationStaging' && t == 'retaFinalPublicationStage'));
+          || (c == 'tombstones' && t.matches('tombstone[.](syncTombstones|config[.]entityTombstones)[.][^:]+')));
       }
       function token(s) {
         return s is string && s.matches('[A-Za-z0-9][A-Za-z0-9_-]{0,127}');
@@ -581,13 +580,38 @@ service cloud.firestore {
     // staging is private to the owner and readable only for the active
     // generation; its document shape is constrained separately from domain
     // entities so it cannot be projected as application state.
+    match /users/{uid}/v1SimpleControl/current {
+      function adminOperator() {
+        return signedIn() && request.auth.token.admin == true;
+      }
+      function validControl(data) {
+        return data is map
+          && data.keys().hasOnly(['schemaVersion', 'generationId', 'state'])
+          && data.keys().hasAll(['schemaVersion', 'generationId', 'state'])
+          && data.schemaVersion == 1
+          && data.generationId is string
+          && data.generationId.matches('[A-Za-z0-9][A-Za-z0-9_-]{0,127}')
+          && data.state in ['legacy', 'maintenance', 'simple'];
+      }
+      allow get: if owns(uid);
+      allow create: if adminOperator()
+        && validControl(request.resource.data) && request.resource.data.state == 'legacy';
+      allow update: if adminOperator()
+        && validControl(resource.data) && validControl(request.resource.data)
+        && request.resource.data.schemaVersion == resource.data.schemaVersion
+        && request.resource.data.generationId == resource.data.generationId
+        && ((resource.data.state == 'legacy' && request.resource.data.state == 'maintenance')
+          || (resource.data.state == 'maintenance' && request.resource.data.state == 'simple'));
+      allow delete: if false;
+    }
+
     match /users/{uid}/v1SimpleNamespaces/{generation} {
       function activeSimpleGeneration() {
         let control = /databases/$(database)/documents/users/$(uid)/v1SimpleControl/current;
         return owns(uid) && exists(control)
           && get(control).data.schemaVersion == 1
           && get(control).data.generationId == generation
-          && get(control).data.state == 'active';
+          && get(control).data.state == 'simple';
       }
       function knownCollection(c) {
         return c in ['editais', 'disciplinas', 'eventos', 'habitos', 'retaFinalBlocos',
