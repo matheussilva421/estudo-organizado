@@ -36,6 +36,7 @@ function memoryFirestore({ afterWrite } = {}) {
   const writes = [];
   const listeners = new Map();
   let writeGate = null;
+  let batchCommits = 0;
 
   const sdk = {
     doc: (_db, ...segments) => ({ path: segments.join('/') }),
@@ -69,7 +70,7 @@ function memoryFirestore({ afterWrite } = {}) {
         set(ref, data) { operations.push(() => sdk.setDoc(ref, data)); return this; },
         update(ref, changes) { operations.push(() => sdk.updateDoc(ref, changes)); return this; },
         delete(ref) { operations.push(() => sdk.deleteDoc(ref)); return this; },
-        async commit() { for (const operation of operations) await operation(); },
+        async commit() { batchCommits += 1; for (const operation of operations) await operation(); },
       };
     },
     onSnapshot(ref, next, onError) {
@@ -89,6 +90,8 @@ function memoryFirestore({ afterWrite } = {}) {
     writes,
     listeners,
     sdk,
+    get batchCommits() { return batchCommits; },
+    resetBatchCommits() { batchCommits = 0; },
     set writeGate(value) { writeGate = value; },
   };
 }
@@ -308,6 +311,42 @@ describe('simple document repository', () => {
       'users/user-a/v1SimpleNamespaces/gen-7/habitos/habit-batch',
     ]);
     expect(backend.writes.map(write => write.action)).toEqual(['create', 'create']);
+  });
+
+  it('batch_containing_only_empty_patches_is_no_op', async () => {
+    const { backend, instance, recovery } = repository();
+    await expect(instance.submit({
+      intentId: 'empty-batch',
+      writes: [
+        { action: 'patch', kind: 'eventos', docId: 'event-empty', changes: {} },
+        { action: 'patch', kind: 'habitos', docId: 'habit-empty', changes: {} },
+      ],
+    })).resolves.toMatchObject({ status: 'confirmed', noOp: true });
+
+    expect(backend.writes).toEqual([]);
+    expect(backend.batchCommits).toBe(0);
+    expect(recovery.saved).toEqual([]);
+  });
+
+  it('batch_filters_empty_patch_when_real_change_is_present', async () => {
+    const { backend, instance } = repository();
+    await instance.submit(command());
+    backend.writes.length = 0;
+    backend.resetBatchCommits();
+
+    await instance.submit({
+      intentId: 'mixed-patch-batch',
+      writes: [
+        { action: 'patch', kind: 'eventos', docId: 'event-1', changes: {} },
+        { action: 'patch', kind: 'eventos', docId: 'event-1', changes: { title: 'Batch update' } },
+      ],
+    });
+
+    expect(backend.writes).toEqual([{
+      action: 'patch',
+      path: 'users/user-a/v1SimpleNamespaces/gen-7/eventos/event-1',
+    }]);
+    expect(backend.batchCommits).toBe(1);
   });
 
   it('recovery_is_durable_uid_scoped_and_clears_only_with_evidence', async () => {

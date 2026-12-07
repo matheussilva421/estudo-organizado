@@ -96,8 +96,11 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
 
   async function perform(command) {
     if (Object.hasOwn(command, 'writes')) {
+      const writes = command.writes.filter(write =>
+        write.action !== 'patch' || Object.keys(write.changes).length > 0);
+      if (writes.length === 0) return;
       const batch = sdk.writeBatch(db);
-      for (const write of command.writes) {
+      for (const write of writes) {
         const ref = refFor(write);
         if (write.action === 'create') batch.set(ref, cleanData(write.data));
         else if (write.action === 'patch') batch.update(ref, cleanData(write.changes));
@@ -111,6 +114,11 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
 
   async function submit(input) {
     const command = validateCommand(input, scope);
+    if (Object.hasOwn(command, 'writes')) {
+      command.writes = command.writes.filter(write =>
+        write.action !== 'patch' || Object.keys(write.changes).length > 0);
+      if (command.writes.length === 0) return result('confirmed', command.intentId, { noOp: true });
+    }
     const key = `${scope.uid}\u0000${command.intentId}`;
     if (inFlight.has(key)) {
       const current = inFlight.get(key);

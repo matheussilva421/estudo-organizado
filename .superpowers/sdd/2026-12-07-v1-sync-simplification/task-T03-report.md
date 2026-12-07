@@ -26,6 +26,14 @@ npm run test:unit -- tests/unit/simple-repository.test.js
 
 Resultado final: **PASS, 13 testes** (os oito obrigatórios e cinco casos adicionais: no-op, batch, recuperação durável/UID/limpeza com evidência, sanitização e timeout com deduplicação até conclusão tardia). O controlador informou anteriormente 12/12 no estágio anterior; a versão final local executada pelo agente contém também o teste de timeout e passou 13/13.
 
+### Correção T03 — round 1/5 (no-op em batch)
+
+RED: adicionados `batch_containing_only_empty_patches_is_no_op` e `batch_filters_empty_patch_when_real_change_is_present`. Antes da correção, `npm run test:unit -- tests/unit/simple-repository.test.js` falhou nos dois: tentativa de commit/update para batches vazios e duas chamadas de update no caso misto.
+
+GREEN: `submit` filtra patches vazios antes de salvar recovery; se não restar operação, retorna `{status:'confirmed', noOp:true}` sem draft nem SDK. `perform` também filtra patches vazios defensivamente e não cria/commita batch vazio. O caso misto envia somente o patch efetivo.
+
+Comando após a correção: `npm run test:unit -- tests/unit/simple-repository.test.js` — **PASS, 15 testes**.
+
 ```powershell
 npm run test:unit -- tests/unit/simple-repository.test.js tests/unit/simple-session.test.js
 ```
@@ -59,4 +67,4 @@ Checagem sintática dos cinco arquivos JS: **PASS** com `node --check`. `git dif
 
 ## Integração
 
-Commit local solicitado realizado com este relatório, os cinco arquivos listados e os quatro arquivos atualizados automaticamente pelo hook de cache. Push, deploy e alteração do checkout principal não realizados.
+Commit local anterior `9b904315` contém o T03 inicial e as atualizações automáticas do hook de cache. O round 1/5 está pendente de `git diff --check` e novo commit local. Push, deploy e alteração do checkout principal não realizados.
