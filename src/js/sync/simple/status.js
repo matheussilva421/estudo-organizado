@@ -26,15 +26,17 @@ function hasUnresolvedConflicts(conflicts) {
   if (conflicts === true) return true;
   if (typeof conflicts === 'number') return conflicts > 0;
   if (Array.isArray(conflicts)) {
-    return conflicts.some((conflict) => {
-      const status = String(conflict?.status || '').toLowerCase();
-      return !['resolved', 'closed', 'dismissed'].includes(status);
-    });
+    return conflicts.some(hasUnresolvedConflicts);
   }
   if (conflicts && typeof conflicts === 'object') {
-    if (Array.isArray(conflicts.unresolved)) return conflicts.unresolved.length > 0;
+    if (conflicts.unresolved === true) return true;
+    if (conflicts.unresolved === false) return false;
+    if (Array.isArray(conflicts.unresolved)) return conflicts.unresolved.some(hasUnresolvedConflicts);
     if (typeof conflicts.count === 'number') return conflicts.count > 0;
-    return conflicts.status !== 'resolved';
+    if (typeof conflicts.status === 'string' && conflicts.status.trim()) {
+      return !['resolved', 'closed', 'dismissed'].includes(conflicts.status.trim().toLowerCase());
+    }
+    return conflicts.open === true || conflicts.resolved === false;
   }
   return false;
 }

@@ -33,3 +33,13 @@ Unidade E2E ainda depende da integração do harness simples à UI; o teste est�
 - Espaço livre em C: início `438,431,924,224` bytes; medição final após testes/commits `438,299,480,064` bytes. Nenhum build, download, temporário volumoso ou arquivo de dados foi produzido.
 - Nenhuma alteração no checkout principal, backend real, Rules, deploy ou remoto.
 - Commit local: `feat(ui): isolate four sync states from content`.
+
+## Correção T07 — round 1/5
+
+- **Achado:** objeto de conflitos sem evidência (`{}`) era tratado como conflito aberto.
+- **RED:** o novo teste `empty_conflict_metadata_is_not_an_open_conflict` falhou para `{}` antes da correção (`expected synced, received attention`).
+- **GREEN:** `hasUnresolvedConflicts` agora só reconhece sinais explícitos: booleano/count positivo, `unresolved: true` ou lista com itens explicitamente abertos, status não terminal, `open: true` ou `resolved: false`. Objeto vazio, `count: 0` e `unresolved: false` não contam como conflito.
+- **Unit focado:** `npm run test:unit -- tests/unit/simple-status.test.js` — PASS, 8/8.
+- **Diff/sintaxe:** `git diff --check` e `node --check src/js/sync/simple/status.js` — PASS.
+- **Hook:** bump automático de cache `10.32 → 10.33` em `src/index.html`, `src/sw.js`, `src/js/sync/sync-diagnostic.js` e `tests/unit/css-architecture.test.js`, incluído no commit.
+- **Commit:** `29356300 fix(sync): ignore empty conflict metadata` (local; sem push). Worktree limpa após o commit.

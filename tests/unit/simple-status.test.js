@@ -142,6 +142,25 @@ describe('simple sync status', () => {
     }).state).toBe('attention');
   });
 
+  it('empty_conflict_metadata_is_not_an_open_conflict', () => {
+    const base = {
+      completeness: { complete: true },
+      localDurable: true,
+      pendingWrites: false,
+      activeWork: false,
+      blockingError: null,
+      serverConfirmed: true,
+    };
+
+    for (const conflicts of [{}, { count: 0 }, { unresolved: false }]) {
+      expect(deriveSimpleStatus({ ...base, conflicts }).state).toBe('synced');
+    }
+
+    for (const conflicts of [{ count: 1 }, { unresolved: true }, { status: 'open' }]) {
+      expect(deriveSimpleStatus({ ...base, conflicts }).state).toBe('attention');
+    }
+  });
+
   it('status_only_keeps_content_and_focus', async () => {
     document.body.innerHTML = `
       <header>
