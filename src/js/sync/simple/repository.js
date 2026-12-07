@@ -200,6 +200,13 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
 
   return {
     submit,
+    async saveRecoveryDraft(command) {
+      if (command?.uid !== scope.uid || command?.generation !== scope.generation) {
+        throw new Error('Recovery draft scope does not match the active repository.');
+      }
+      await recovery.saveRecoveryDraft(command);
+      return { status: 'preserved', intentId: command.intentId };
+    },
     subscribe,
     async confirmPending() { await sdk.waitForPendingWrites(db); },
   };

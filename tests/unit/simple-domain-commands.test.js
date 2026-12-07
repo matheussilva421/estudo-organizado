@@ -1,0 +1,242 @@
+import { describe, expect, it } from 'vitest';
+import { createBaseState, createDisciplina, createEdital, createEvento } from '../helpers/state-builders.js';
+import { buildCommand, executeCommand, normalizeStateRecords } from '../../src/js/sync/simple/domain-commands.js';
+import {
+  beginAction,
+  createActionBridge,
+  endAction,
+  installActionBridgeForHarness,
+} from '../../src/js/sync/simple/action-bridge.js?v=8.37';
+import { registerAction, setupActionDispatcher } from '../../src/js/ui/actions/dispatcher.js';
+
+const scope = { uid: 'simple-user', generation: 'simple-generation' };
+
+function projectionFor(state) {
+  return { data: normalizeStateRecords(state), completeness: { complete: true } };
+}
+
+function build(beforeState, afterState, { action = 'save-edital', projection = projectionFor(beforeState), origin = 'user', intentId } = {}) {
+  return buildCommand({ scope, intentId, action, input: { beforeState, afterState }, projection, origin });
+}
+
+function writesOf(command) {
+  if (!command) return [];
+  return command.writes || [{
+    action: command.action,
+    kind: command.kind,
+    docId: command.docId,
+    data: command.data,
+    changes: command.changes,
+  }];
+}
+
+function repositoryDouble() {
+  const submitted = [];
+  const drafts = [];
+  return {
+    submitted,
+    drafts,
+    async submit(command) {
+      submitted.push(command);
+      return { status: 'confirmed', intentId: command.intentId };
+    },
+    async saveRecoveryDraft(draft) {
+      drafts.push(structuredClone(draft));
+      return { status: 'preserved', intentId: draft.intentId };
+    },
+  };
+}
+
+describe('simple domain commands', () => {
+  it('same_value_no_write', () => {
+    const state = createBaseState({ editais: [createEdital({ nome: 'Edital A' })] });
+    expect(build(state, structuredClone(state))).toBeNull();
+  });
+
+  it('hydration_never_sends', async () => {
+    const before = createBaseState();
+    const after = createBaseState({ editais: [createEdital()] });
+    const repository = repositoryDouble();
+
+    const command = build(before, after, { origin: 'hydration' });
+    await executeCommand(command, repository);
+
+    expect(command).toBeNull();
+    expect(repository.submitted).toEqual([]);
+  });
+
+  it('history_append_stable_id', () => {
+    const before = createBaseState({ revisoes: [{ id: 'rev-1', data: '2026-12-01' }] });
+    const after = createBaseState({ revisoes: [
+      { id: 'rev-1', data: '2026-12-01' },
+      { id: 'rev-2', data: '2026-12-07' },
+    ] });
+
+    const first = build(before, after, { action: 'append-revision', intentId: 'random-a' });
+    const retry = build(before, after, { action: 'append-revision', intentId: 'random-b' });
+
+    expect(first.intentId).toBe(retry.intentId);
+    expect(writesOf(first)).toContainEqual(expect.objectContaining({
+      action: 'patch', kind: 'meta', docId: '$root',
+    }));
+  });
+
+  it('delete_then_stale_edit_no_resurrection', async () => {
+    const before = createBaseState({ editais: [createEdital({ id: 'ed-1', nome: 'Antes' })] });
+    const after = createBaseState({ editais: [createEdital({ id: 'ed-1', nome: 'Edição antiga' })] });
+    const projection = projectionFor(createBaseState());
+    const repository = repositoryDouble();
+
+    const command = build(before, after, { projection });
+    const result = await executeCommand(command, repository);
+
+    expect(command.writes).toEqual([]);
+    expect(result).toMatchObject({ status: 'conflict', recoverable: true });
+    expect(repository.submitted).toEqual([]);
+    expect(repository.drafts).toHaveLength(1);
+  });
+
+  it('independent_fields_patch', () => {
+    const before = createBaseState({
+      planejamento: { ...createBaseState().planejamento, relevancia: { discA: 1, discB: 2 } },
+    });
+    const after = structuredClone(before);
+    after.planejamento.relevancia.discA = 3;
+    const projection = projectionFor(before);
+    projection.data.meta.planejamento.relevancia.discB = 9;
+
+    const command = build(before, after, { action: 'pw-update-relevancia', projection });
+    const write = writesOf(command)[0];
+
+    expect(write).toMatchObject({ action: 'patch', kind: 'meta', docId: 'planejamento' });
+    expect(write.changes).toEqual({ 'relevancia.discA': 3 });
+  });
+
+  it('same_field_conflict_has_recoverable_outcome', async () => {
+    const before = createBaseState({ eventos: [createEvento({ id: 'ev-1', titulo: 'Base' })] });
+    const after = structuredClone(before);
+    after.eventos[0].titulo = 'Edição local';
+    const projection = projectionFor(before);
+    projection.data.eventos['ev-1'].titulo = 'Edição remota';
+    const repository = repositoryDouble();
+
+    const command = build(before, after, { action: 'save-event', projection });
+    const result = await executeCommand(command, repository);
+
+    expect(command.conflicts).toEqual([expect.objectContaining({
+      kind: 'eventos', docId: 'ev-1', path: 'titulo',
+      base: 'Base', local: 'Edição local', remote: 'Edição remota',
+    })]);
+    expect(result).toMatchObject({ status: 'conflict', recoverable: true });
+    expect(repository.submitted).toEqual([]);
+    expect(repository.drafts).toHaveLength(1);
+  });
+
+  it('derived_event_not_recreated', () => {
+    const before = createBaseState();
+    const after = createBaseState({ eventos: [createEvento({
+      id: 'derived-1', isAutoGenerated: true, rfBlocoId: 'rf-1',
+    })] });
+
+    const command = build(before, after, { action: 'derive-event' });
+
+    expect(command).toBeNull();
+    expect(normalizeStateRecords(after).eventos).not.toHaveProperty('derived-1');
+  });
+
+  it('cascade_preserves_unrelated_history', () => {
+    const edital = createEdital({ id: 'ed-1', disciplinas: [createDisciplina({ id: 'disc-1' })] });
+    const before = createBaseState({
+      editais: [edital],
+      eventos: [
+        createEvento({ id: 'session-linked', discId: 'disc-1', assId: 'ass-1', sessao: { minutos: 30 } }),
+        createEvento({ id: 'session-unrelated', discId: null, sessao: { minutos: 45 } }),
+      ],
+      revisoes: [{ id: 'revision-1', assuntoId: 'ass-1', data: '2026-12-07' }],
+      arquivo: [{ id: 'archived-1', titulo: 'Histórico preservado' }],
+    });
+    const after = structuredClone(before);
+    after.editais = [];
+    after.eventos[0].discId = null;
+    after.eventos[0].assId = null;
+
+    const command = build(before, after, { action: 'delete-edital' });
+    const writes = writesOf(command);
+
+    expect(writes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: 'delete', kind: 'editais', docId: 'ed-1' }),
+      expect.objectContaining({ action: 'delete', kind: 'disciplinas', docId: 'disc-1' }),
+    ]));
+    expect(writes.find(write => write.docId === 'session-linked')?.changes).toMatchObject({ discId: null, assId: null });
+    expect(writes.some(write => ['revision-1', 'archived-1'].includes(write.docId))).toBe(false);
+    expect(writes.some(write => write.kind === 'eventos' && write.docId === 'session-unrelated')).toBe(false);
+  });
+
+  it('action_bridge_writes_only_inside_installed_explicit_dispatch', async () => {
+    const before = createBaseState();
+    let current = before;
+    const repository = repositoryDouble();
+    const bridge = createActionBridge({
+      scope,
+      getState: () => current,
+      getProjection: () => projectionFor(before),
+      repository,
+    });
+    const dispose = installActionBridgeForHarness(bridge);
+
+    const token = beginAction('save-edital');
+    current = createBaseState({ editais: [createEdital({ id: 'ed-bridge' })] });
+    await endAction(token);
+
+    expect(repository.submitted).toHaveLength(1);
+    expect(repository.submitted[0]).toMatchObject({ action: 'create', kind: 'editais', docId: 'ed-bridge' });
+    dispose();
+  });
+
+  it('no_action_bridge_means_no_write', async () => {
+    const before = createBaseState();
+    const repository = repositoryDouble();
+    const bridge = createActionBridge({
+      scope,
+      getState: () => before,
+      getProjection: () => projectionFor(before),
+      repository,
+    });
+    const dispose = installActionBridgeForHarness(bridge);
+    dispose();
+
+    const token = beginAction('save-edital');
+    await endAction(token);
+
+    expect(token).toBeNull();
+    expect(repository.submitted).toEqual([]);
+  });
+
+  it('dispatcher_brackets_the_registered_data_action', async () => {
+    const before = createBaseState();
+    let current = before;
+    const repository = repositoryDouble();
+    const bridge = createActionBridge({
+      scope,
+      getState: () => current,
+      getProjection: () => projectionFor(before),
+      repository,
+    });
+    const dispose = installActionBridgeForHarness(bridge);
+    registerAction('save-edital', () => {
+      current = createBaseState({ editais: [createEdital({ id: 'ed-dispatcher' })] });
+    });
+    setupActionDispatcher();
+    const button = document.createElement('button');
+    button.dataset.action = 'save-edital';
+    document.body.append(button);
+
+    button.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(repository.submitted).toHaveLength(1);
+    expect(repository.submitted[0]).toMatchObject({ action: 'create', kind: 'editais', docId: 'ed-dispatcher' });
+    button.remove();
+    dispose();
+  });
+});

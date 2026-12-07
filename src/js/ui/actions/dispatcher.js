@@ -5,12 +5,33 @@
 
 import { addCleanupListener } from '../../utils.js?v=8.37';
 import { debugLog } from '../../debug.js?v=8.37';
+import { beginAction, endAction } from '../../sync/simple/action-bridge.js?v=8.37';
 
 /**
  * Registry de ações disponíveis
  * Cada ação recebe o elemento e o evento
  */
 const actions = {};
+
+function invokeActionHandler(actionName, target, event, handler) {
+  const token = beginAction(actionName);
+  let result;
+  try {
+    result = handler(target, event);
+  } catch (error) {
+    if (token) void endAction(token, { succeeded: false });
+    throw error;
+  }
+  if (!token) return result;
+  if (result && typeof result.then === 'function') {
+    return Promise.resolve(result).then(
+      value => Promise.resolve(endAction(token)).then(() => value),
+      error => Promise.resolve(endAction(token, { succeeded: false })).then(() => { throw error; }),
+    );
+  }
+  void endAction(token);
+  return result;
+}
 
 /**
  * Register a new action handler
@@ -42,7 +63,7 @@ export function setupActionDispatcher() {
     if (handler) {
       event.preventDefault();
       event.stopPropagation();
-      handler(target, event);
+      invokeActionHandler(actionName, target, event, handler);
     } else {
       console.warn(`[actions.js] Action "${actionName}" not found`);
     }
@@ -59,7 +80,7 @@ export function setupActionDispatcher() {
     if (handler) {
       event.preventDefault();
       event.stopPropagation();
-      handler(target, event);
+      invokeActionHandler(actionName, target, event, handler);
     }
   });
 
@@ -78,7 +99,7 @@ export function setupActionDispatcher() {
     if (handler) {
       event.preventDefault();
       event.stopPropagation();
-      handler(target, event);
+      invokeActionHandler(target.dataset.action, target, event, handler);
     }
   });
 
@@ -91,7 +112,7 @@ export function setupActionDispatcher() {
     const handler = actions[actionName];
 
     if (handler) {
-      handler(target, event);
+      invokeActionHandler(actionName, target, event, handler);
     }
   });
 

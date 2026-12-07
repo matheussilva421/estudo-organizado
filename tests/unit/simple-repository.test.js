@@ -397,4 +397,18 @@ describe('simple document repository', () => {
     expect([...backend.documents.values()]).toEqual([{ id: 'event-1', title: 'Domain data' }]);
     expect(recovery.saved[0].data).toEqual({ id: 'event-1', title: 'Domain data' });
   });
+
+  it('preserves_conflict_draft_without_remote_write', async () => {
+    const { backend, recovery, instance } = repository();
+    const draft = {
+      uid: 'user-a', generation: 'gen-7', intentId: 'conflict-1',
+      action: 'save-event', conflicts: [{ kind: 'eventos', docId: 'ev-1', path: 'titulo' }],
+    };
+
+    const result = await instance.saveRecoveryDraft(draft);
+
+    expect(result).toMatchObject({ status: 'preserved', intentId: 'conflict-1' });
+    expect(recovery.saved).toEqual([draft]);
+    expect(backend.writes).toEqual([]);
+  });
 });
