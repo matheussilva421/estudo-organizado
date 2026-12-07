@@ -133,6 +133,7 @@ export function openSimpleSession({ services, scope, mode, gate } = {}) {
   }
 
   return {
+    mode,
     scope,
     db,
     dispose() {

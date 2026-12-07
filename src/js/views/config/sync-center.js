@@ -8,6 +8,7 @@ import { esc } from "../../utils.js?v=8.37";
 import { isLegacySyncBlocked } from '../../sync/v1-next/bootstrap.js?v=8.37';
 import { buildSyncCenterModel } from "../../sync/sync-center.js?v=8.37";
 import { getFirestoreSyncStatus } from "../../sync/firestore-sync-engine.js?v=8.37";
+import { isSimpleManualFirestoreInstalled } from "../../sync/manual-sync.js?v=8.37";
 import { formatBackupDateTime } from "./backup-settings.js?v=8.37";
 import { renderRetaFinalConflictReview } from "../reta-final-conflicts.js?v=8.37";
 
@@ -250,10 +251,10 @@ function _renderFirestoreCard() {
           `
           }
           ${
-            status.enabled
+            status.enabled || isSimpleManualFirestoreInstalled()
               ? `
-            <button class="btn btn-primary btn-sm" data-action="firestore-sync-now"><i class="fa fa-sync"></i> Sincronizar</button>
-            <button class="btn btn-ghost btn-sm" data-action="firestore-disable-sync">Desativar</button>
+            <button class="btn btn-primary btn-sm" data-action="firestore-sync-now"${isSimpleManualFirestoreInstalled() ? ' data-testid="simple-firestore-sync-now"' : ''}><i class="fa fa-sync"></i> ${isSimpleManualFirestoreInstalled() ? 'Sincronizar Firestore' : 'Sincronizar'}</button>
+            ${status.enabled ? '<button class="btn btn-ghost btn-sm" data-action="firestore-disable-sync">Desativar</button>' : ''}
           `
               : `
             <button class="btn btn-primary btn-sm" data-action="firestore-enable-primary" ${status.signedIn ? "" : "disabled"}>Ativar primário</button>
@@ -385,7 +386,7 @@ function renderSyncSourceActions(source) {
       status.hasPendingWrites || status.conflict || status.lastError;
     return `
       ${status.signedIn ? '<button type="button" class="btn btn-ghost btn-sm" data-action="firestore-sign-out"><i class="fa fa-right-from-bracket"></i> Sair</button>' : `<button type="button" class="btn btn-primary btn-sm" data-action="firestore-sign-in" ${status.configured ? "" : "disabled"}><i class="fa fa-user"></i> Entrar</button>`}
-      ${status.enabled ? '<button type="button" class="btn btn-primary btn-sm" data-action="firestore-sync-now"><i class="fa fa-sync"></i> Sincronizar</button>' : `<button type="button" class="btn btn-primary btn-sm" data-action="firestore-enable-primary" ${status.signedIn ? "" : "disabled"}>Ativar primário</button><button type="button" class="btn btn-outline btn-sm" data-action="firestore-enable-shadow" ${status.signedIn ? "" : "disabled"}>Shadow</button>`}
+      ${isSimpleManualFirestoreInstalled() ? '<button type="button" class="btn btn-primary btn-sm" data-action="firestore-sync-now" data-testid="simple-firestore-sync-now"><i class="fa fa-sync"></i> Sincronizar Firestore</button>' : status.enabled ? '<button type="button" class="btn btn-primary btn-sm" data-action="firestore-sync-now"><i class="fa fa-sync"></i> Sincronizar</button>' : `<button type="button" class="btn btn-primary btn-sm" data-action="firestore-enable-primary" ${status.signedIn ? "" : "disabled"}>Ativar primário</button><button type="button" class="btn btn-outline btn-sm" data-action="firestore-enable-shadow" ${status.signedIn ? "" : "disabled"}>Shadow</button>`}
       ${needsForceSync ? '<button type="button" class="btn btn-outline btn-sm" data-action="firestore-force-sync"><i class="fa fa-bolt"></i> Forçar sincronização</button>' : ""}
       <button type="button" class="btn btn-outline btn-sm" data-action="firestore-merge-remote" ${status.signedIn ? "" : "disabled"}><i class="fa fa-code-merge"></i> Mesclar</button>
       <button type="button" class="btn btn-ghost btn-sm" data-action="firestore-pull-remote" ${status.signedIn ? "" : "disabled"}><i class="fa fa-cloud-download-alt"></i> Baixar</button>

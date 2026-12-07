@@ -25,10 +25,36 @@ import {
 import { forceCloudflareSync } from '../cloud-sync.js?v=8.37';
 import { syncWithDrive } from '../drive-sync.js?v=8.37';
 import { summarizeSyncConflict } from './sync-history.js?v=8.37';
+import { createSimpleManualFirestoreAdapter } from './simple/manual-firestore.js?v=8.37';
 
 export const SYNC_CHANNELS = ['firestore', 'cloudflare', 'drive'];
 
 let inFlight = null;
+let simpleFirestoreAdapter = null;
+
+/**
+ * T14 harness adapter: install with { session, repository, projection } after
+ * T02-T07. `projection` may be the latest projection or a getter for it. The
+ * returned disposer removes the adapter; without installation the app stays
+ * on its existing legacy path.
+ */
+export function installSimpleManualFirestore(context) {
+  const adapter = createSimpleManualFirestoreAdapter(context);
+  simpleFirestoreAdapter = adapter;
+  return () => {
+    if (simpleFirestoreAdapter === adapter) simpleFirestoreAdapter = null;
+  };
+}
+
+export function isSimpleManualFirestoreInstalled() {
+  try { return simpleFirestoreAdapter?.isReady() === true; }
+  catch { return false; }
+}
+
+export function syncFirestoreManually(options = {}) {
+  if (!simpleFirestoreAdapter) return null;
+  return simpleFirestoreAdapter(options);
+}
 
 function emitStatus(status, payload = {}) {
   document.dispatchEvent(

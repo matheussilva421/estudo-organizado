@@ -44,7 +44,7 @@ import {
 } from '../../sync/firestore-sync-engine.js?v=8.37';
 import { isLegacySyncBlocked } from '../../sync/v1-next/bootstrap.js?v=8.37';
 import { flushPrimarySyncNow } from '../../sync/sync-coordinator.js?v=8.37';
-import { syncAllChannels, isManualSyncRunning } from '../../sync/manual-sync.js?v=8.37';
+import { syncAllChannels, isManualSyncRunning, syncFirestoreManually } from '../../sync/manual-sync.js?v=8.37';
 import { downloadSyncLog } from '../../sync/sync-diagnostic.js?v=8.37';
 import {
   openDownloadFromSourceDialog,
@@ -145,7 +145,17 @@ registerAction('firestore-sign-out', firestoreSignOut);
 registerLegacySyncAction('firestore-enable-primary', () => enableFirestoreSync('primary'));
 registerLegacySyncAction('firestore-enable-shadow', () => enableFirestoreSync('shadow'));
 registerLegacySyncAction('firestore-disable-sync', disableFirestoreSync);
-registerLegacySyncAction('firestore-sync-now', syncFirestoreNow);
+registerAction('firestore-sync-now', (...args) => {
+  const simpleAttempt = syncFirestoreManually();
+  if (!simpleAttempt) {
+    if (isLegacySyncBlocked()) return false;
+    return syncFirestoreNow(...args);
+  }
+  return simpleAttempt.then(result => {
+    showToast(result.detail, result.state === 'confirmed' ? 'success' : result.state === 'attention' ? 'error' : 'info');
+    return result;
+  });
+});
 registerLegacySyncAction('firestore-force-sync', async () => {
   const ok = await syncFirestoreNow();
   showToast(

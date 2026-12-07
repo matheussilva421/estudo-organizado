@@ -26,7 +26,7 @@ function validateScope(scope) {
     throw new TypeError('Simple repository requires a UID and generation scope.');
   }
   if (scope.uid.includes('/') || generation.includes('/')) throw new TypeError('UID and generation must be path segments.');
-  return { uid: scope.uid, generation };
+  return { uid: scope.uid, generation, epoch: scope.epoch ?? null };
 }
 
 function validateWrite(write) {
@@ -83,6 +83,7 @@ function classify(error) {
 export function createSimpleRepository({ db, scope: inputScope, recovery = { saveRecoveryDraft, reconcileRecoveryDraft, listRecoveryDrafts }, firestore = null } = {}) {
   if (!db) throw new TypeError('Simple repository requires the Firebase singleton database.');
   const scope = validateScope(inputScope);
+  let writeRevision = 0;
   const sdk = firestore || { collection: sdkCollection, deleteDoc: sdkDeleteDoc, doc: sdkDoc,
     onSnapshot: sdkOnSnapshot, setDoc: sdkSetDoc, updateDoc: sdkUpdateDoc,
     waitForPendingWrites: sdkWaitForPendingWrites, writeBatch: sdkWriteBatch };
@@ -129,6 +130,7 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
     if (!Object.hasOwn(command, 'writes') && command.action === 'patch' && Object.keys(command.changes).length === 0) {
       return result('confirmed', command.intentId, { noOp: true });
     }
+    writeRevision += 1;
     let resolvePending;
     const pending = new Promise(resolve => { resolvePending = resolve; });
     const entry = { fingerprint: JSON.stringify(command), promise: pending, hold: false };
@@ -200,6 +202,8 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
   }
 
   return {
+    scope: Object.freeze({ ...scope }),
+    getWriteRevision() { return writeRevision; },
     submit,
     async saveRecoveryDraft(command) {
       if (command?.uid !== scope.uid || command?.generation !== scope.generation) {
