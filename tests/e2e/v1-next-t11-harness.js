@@ -636,8 +636,11 @@ export class V1T11Harness {
   }
 }
 
-export async function createV1T11Harness({ projectId }) {
-  const emulatorHost = globalThis.process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8085';
+export async function createV1T11Harness({
+  projectId,
+  firestoreHost = globalThis.process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8085',
+}) {
+  const emulatorHost = firestoreHost;
   const separator = emulatorHost.lastIndexOf(':');
   const host = emulatorHost.slice(0, separator);
   const port = Number(emulatorHost.slice(separator + 1));
