@@ -4,17 +4,26 @@ import {
 } from '../../firebase/firebase-client.js?v=8.37';
 
 const activeSessions = new WeakMap();
+const SIMPLE_HARNESS_MARKER = 'estudo-simple-sync-harness-v1';
+
+function isSyntheticRuntime() {
+  if (globalThis.process?.env?.NODE_ENV === 'test') return true;
+  const windowRef = globalThis.window;
+  const hostname = windowRef?.location?.hostname?.toLowerCase();
+  const loopback = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+  return loopback && windowRef.__ESTUDO_SIMPLE_SYNC_HARNESS__ === SIMPLE_HARNESS_MARKER;
+}
 
 function authorizeMode(mode, gate) {
   if (mode !== 'legacy' && mode !== 'simple') {
     throw new TypeError('Session mode must be legacy or simple.');
   }
-  if (mode === 'simple' && gate?.testHarness !== true) {
-    throw new Error('Simple session is available only through the test harness gate.');
+  if (mode === 'simple' && (gate?.testHarness !== true || !isSyntheticRuntime())) {
+    throw new Error('Simple session requires the synthetic runtime and test harness gate.');
   }
 }
 
-function snapshotState(snapshot, persistenceAvailable) {
+function snapshotState(snapshot) {
   const fromCache = snapshot?.metadata?.fromCache;
   const documents = Array.isArray(snapshot?.docs) ? snapshot.docs : null;
   const hasDocuments = documents !== null && documents.length > 0;
@@ -28,7 +37,8 @@ function snapshotState(snapshot, persistenceAvailable) {
   return {
     knowledge: records === null ? 'unknown' : knownServerState ? 'server' : 'cache',
     records,
-    durable: knownCacheState && persistenceAvailable === true,
+    // SDK cache configuration and fromCache metadata do not prove durability.
+    durable: false,
     hasPendingWrites: snapshot?.metadata?.hasPendingWrites === true,
   };
 }
@@ -92,7 +102,7 @@ export function openSimpleSession({ services, scope, mode, gate } = {}) {
         scope.onSnapshot?.({
           uid: capturedUid,
           epoch: capturedEpoch,
-          ...snapshotState(snapshot, firebase.persistenceAvailable),
+          ...snapshotState(snapshot),
         });
       },
       onError(error) {

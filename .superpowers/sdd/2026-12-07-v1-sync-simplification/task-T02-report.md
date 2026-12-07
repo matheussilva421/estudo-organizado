@@ -2,51 +2,57 @@
 
 ## Resultado
 
-Implementado no worktree isolado `codex/v1-sync-simplification`. A sessão usa `initFirebaseServices()` e `observeFirebaseAuth()` existentes, compartilha o `db` singleton e permite uma sessão ativa por serviço Firebase. O modo `simple` exige injeção explícita `{ testHarness: true }`; a inicialização de produção continua no fluxo legado.
+Implementado no worktree isolado `codex/v1-sync-simplification`. Esta correção round 1 parte do commit T02 `6f5f662c4bb8df10b8b5d53fac5641ac056b5e05` e elimina duas inferências inseguras identificadas na revisão.
 
 ## Contrato entregue
 
-- `openSimpleSession({ services, scope, mode, gate })` retorna `{ scope, db, dispose() }`.
-- `mode` aceita somente `legacy` ou `simple`; segunda sessão concorrente é recusada. `dispose()` invalida callbacks, remove observadores e libera a exclusividade.
+- `openSimpleSession({ services, scope, mode, gate })` retorna `{ scope, db, dispose() }` e reaproveita `initFirebaseServices()`/`observeFirebaseAuth()` existentes.
+- `mode` aceita somente `legacy` ou `simple`; a sessão é exclusiva por serviço Firebase. `dispose()` invalida callbacks, remove observadores e libera a exclusividade.
 - Mudanças de UID avançam `scope.epoch`; callbacks capturados por outro UID/epoch não alcançam a projeção atual.
-- Snapshot sem metadados suficientes e cache sem documentos resultam em `{ knowledge: 'unknown', records: null }`. Documentos de cache só são marcados `durable` quando a persistência foi configurada com sucesso pelo serviço.
-- Logout limpa a identidade ativa e listeners sem alterar `scope.unresolvedIntents`.
+- Cache frio/vazio permanece `unknown`; snapshot do servidor só é conhecido com metadados explícitos.
+- **Durabilidade:** T02 sempre reporta `durable: false`. Nem `fromCache`, nem configuração do cache persistente, nem um campo injetado `persistenceAvailable` promovem o estado. `firebase-client.js` não expõe mais esse sinal de configuração como prova de persistência. A derivação de estado durável fica para T03/T04/T07, com evidência própria.
+- **Ativação:** `mode: 'simple'` requer `gate.testHarness === true` e runtime sintético verificável: `NODE_ENV=test`, ou hostname loopback com `window.__ESTUDO_SIMPLE_SYNC_HARNESS__ === 'estudo-simple-sync-harness-v1'`. O E2E instala o marcador via `page.addInitScript` antes de importar a sessão. Ambiente normal/non-loopback recusa até gate forjado.
+- Logout remove listeners e limpa a identidade ativa sem alterar `scope.unresolvedIntents`.
 - Hooks mínimos documentados no JSDoc: `scope.subscribe({ uid, epoch, onSnapshot, onError })`, `scope.onSnapshot(state)`, `scope.onError(error, identity)` e `scope.onIdentityChange(identity)`.
-- Bundle exporta `updateDoc`, `deleteDoc`, `waitForPendingWrites`, `getDocFromServer` e `getDocsFromCache`. `terminate` não foi exportado: a sessão compartilha o Firestore singleton e não é proprietária do ciclo de vida do SDK.
+- A sessão não escreve dados nem cria uma segunda fila.
 
 ## Evidências
 
 ### RED
 
-`npm run test:unit -- tests/unit/simple-session.test.js` inicialmente falhou na importação do módulo ausente (`session.js`), antes da implementação. No primeiro ciclo com a implementação, `cold_offline_never_becomes_empty_remote` falhou porque snapshot vazio do cache foi rotulado `cache`; esse resultado dirigiu a correção para `unknown`.
+Round original: `npm run test:unit -- tests/unit/simple-session.test.js` falhou porque `session.js` ainda não existia; durante o primeiro ciclo, `cold_offline_never_becomes_empty_remote` também detectou snapshot vazio de cache incorretamente classificado.
 
-### GREEN e regressão focada
+Round 1: após adicionar as regressões, `npm run test:unit -- tests/unit/simple-session.test.js` falhou nos dois casos esperados:
 
-`npm run test:unit -- tests/unit/simple-session.test.js tests/unit/firestore-contracts.test.js tests/unit/firebase-auth-fallback.test.js` — PASS, 3 arquivos e 36 testes, incluindo os seis casos T02.
+- `cache_snapshot_config_alone_is_not_durable`: recebeu `durable: true` após configuração de persistência.
+- `rejects_forged_simple_gate_outside_synthetic_runtime`: o gate arbitrário foi aceito em domínio não-loopback.
 
-`npm run build:firebase` — PASS; bundle gerado por `scripts/build-firebase-bundle.mjs`.
+### GREEN e regressões
 
-`git diff --check` — PASS; Git apenas avisou sobre conversão LF/CRLF no bundle gerado.
+`npm run test:unit -- tests/unit/simple-session.test.js` — PASS, 8/8.
+
+`npm run test:unit -- tests/unit/simple-session.test.js tests/unit/firestore-contracts.test.js tests/unit/firebase-auth-fallback.test.js` — PASS, 3 arquivos e 38/38 testes.
+
+`git diff --check` — PASS.
+
+`npm run build:firebase` — PASS no T02 original; esta correção não alterou `scripts/firebase-bundle-entry.js` nem o bundle SDK gerado.
 
 ### E2E / Emulator
 
-`npm run test:e2e:release -- tests/e2e/simple-session.spec.js` — NOT_RUN, conforme orientação de encerramento. Chromium não está instalado no caminho esperado pelo Playwright. Auth Emulator `127.0.0.1:9099` e Firestore Emulator `127.0.0.1:8085` também não estavam ativos. Nenhum navegador ou Emulator foi iniciado e nenhum backend real foi acessado.
+`npm run test:e2e:release -- tests/e2e/simple-session.spec.js` — NOT_RUN. O Chromium esperado pelo Playwright não está instalado; Auth Emulator `127.0.0.1:9099` e Firestore Emulator `127.0.0.1:8085` não estavam ativos. Não iniciei browser/Emulator nesta rodada e nenhum backend real foi acessado.
 
-## Arquivos
+## Arquivos desta correção
 
 - `src/js/firebase/firebase-client.js`
-- `scripts/firebase-bundle-entry.js`
-- `src/vendor/firebase-client.bundle.js` (gerado pelo build)
 - `src/js/sync/simple/session.js`
 - `tests/unit/simple-session.test.js`
-- `tests/e2e/simple-session.spec.js` (criado; NOT_RUN)
+- `tests/e2e/simple-session.spec.js`
+- Este relatório
 
 ## Autorrevisão e limites
 
-A prova é unitária com doubles de serviços, escopo e callbacks. A execução não demonstra persistência offline/reabertura no navegador nem ciclo Auth/Firestore Emulator. `persistenceAvailable` significa que a configuração de cache persistente do SDK foi inicializada sem erro; não promete retenção contra evicção do navegador. O módulo não escreve dados nem limpa intenções pendentes.
-
-Espaço livre em C: 459.323.756.544 bytes (~459,3 GB) antes e 459.070.881.792 bytes (~459,1 GB) depois; variação global aproximada de 0,25 GB. Não foram criados artefatos volumosos ou removidos temporários. O checkout principal sujo permaneceu intocado.
+A sessão deliberadamente nunca afirma durabilidade em T02. A persistência offline/reabertura no navegador e a ativação com Auth/Firestore Emulator permanecem sem prova E2E. O modo simples não foi integrado ao fluxo de produção e continua protegido pelo gate de runtime sintético. Não houve mudanças no fluxo legado, push, deploy ou acesso a backend real.
 
 ## Git
 
-Commit local criado após validar este relatório. Sem push, deploy ou acesso remoto.
+Correção registrada em novo commit local, separado do T02 original. Sem push.

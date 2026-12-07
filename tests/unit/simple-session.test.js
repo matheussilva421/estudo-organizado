@@ -166,6 +166,48 @@ describe('simple Firebase session', () => {
     session.dispose();
   });
 
+  it('cache_snapshot_config_alone_is_not_durable', () => {
+    const services = makeServices({ persistenceAvailable: true });
+    let received;
+    const session = openSimpleSession({
+      services,
+      scope: {
+        subscribe({ onSnapshot }) {
+          onSnapshot({ docs: [{ id: 'cached' }], metadata: { fromCache: true } });
+          return () => {};
+        },
+        onSnapshot(value) { received = value; },
+      },
+      mode: 'simple',
+      gate: harnessGate(),
+    });
+    services.emitAuth({ uid: 'A' });
+
+    expect(received.knowledge).toBe('cache');
+    expect(received.durable).toBe(false);
+    session.dispose();
+  });
+
+  it('rejects_forged_simple_gate_outside_synthetic_runtime', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubGlobal('window', {
+      location: { hostname: 'app.example.com' },
+      __ESTUDO_SIMPLE_SYNC_HARNESS__: 'estudo-simple-sync-harness-v1',
+    });
+
+    try {
+      expect(() => openSimpleSession({
+        services: makeServices(),
+        scope: {},
+        mode: 'simple',
+        gate: harnessGate(),
+      })).toThrow(/synthetic runtime/i);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('logout_preserves_unresolved_intents', () => {
     const services = makeServices();
     const unresolvedIntents = Object.freeze([{ id: 'intent-a', status: 'pending' }]);

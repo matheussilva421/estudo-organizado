@@ -1,6 +1,9 @@
 import { expect, test } from '@playwright/test';
 
 test('simple session ignores stale UID callbacks and disposes browser listeners', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__ESTUDO_SIMPLE_SYNC_HARNESS__ = 'estudo-simple-sync-harness-v1';
+  });
   await page.goto('/index.html');
   const result = await page.evaluate(async () => {
     const { openSimpleSession } = await import('/js/sync/simple/session.js?v=8.37');
