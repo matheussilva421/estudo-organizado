@@ -22,6 +22,18 @@ function hasBlockingError(error) {
   return Boolean(error && typeof error === 'object' && Object.keys(error).length);
 }
 
+function hasLegacyConflictData(conflict) {
+  const identityFields = ['conflictId', 'entityKey', 'kind', 'opId'];
+  if (identityFields.some((field) => {
+    const value = conflict[field];
+    return value !== undefined && value !== null &&
+      (typeof value !== 'string' || value.trim().length > 0);
+  })) return true;
+
+  return ['base', 'local', 'remote'].some((field) =>
+    Object.hasOwn(conflict, field) && conflict[field] !== undefined && conflict[field] !== null);
+}
+
 function hasUnresolvedConflicts(conflicts) {
   if (conflicts === true) return true;
   if (typeof conflicts === 'number') return conflicts > 0;
@@ -31,12 +43,16 @@ function hasUnresolvedConflicts(conflicts) {
   if (conflicts && typeof conflicts === 'object') {
     if (conflicts.unresolved === true) return true;
     if (conflicts.unresolved === false) return false;
-    if (Array.isArray(conflicts.unresolved)) return conflicts.unresolved.some(hasUnresolvedConflicts);
-    if (typeof conflicts.count === 'number') return conflicts.count > 0;
+    if (Array.isArray(conflicts.unresolved) && conflicts.unresolved.some(hasUnresolvedConflicts)) return true;
     if (typeof conflicts.status === 'string' && conflicts.status.trim()) {
       return !['resolved', 'closed', 'dismissed'].includes(conflicts.status.trim().toLowerCase());
     }
-    return conflicts.open === true || conflicts.resolved === false;
+    if (conflicts.open === true || conflicts.resolved === false) return true;
+
+    const nestedItems = [conflicts.conflicts, conflicts.items, conflicts.records];
+    if (nestedItems.some((items) => Array.isArray(items) && items.some(hasUnresolvedConflicts))) return true;
+    if (typeof conflicts.count === 'number' && conflicts.count > 0) return true;
+    return hasLegacyConflictData(conflicts);
   }
   return false;
 }

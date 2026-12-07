@@ -43,3 +43,13 @@ Unidade E2E ainda depende da integração do harness simples à UI; o teste est�
 - **Diff/sintaxe:** `git diff --check` e `node --check src/js/sync/simple/status.js` — PASS.
 - **Hook:** bump automático de cache `10.32 → 10.33` em `src/index.html`, `src/sw.js`, `src/js/sync/sync-diagnostic.js` e `tests/unit/css-architecture.test.js`, incluído no commit.
 - **Commit:** `29356300 fix(sync): ignore empty conflict metadata` (local; sem push). Worktree limpa após o commit.
+
+## Correção T07 — round 2/5
+
+- **Achado:** registros legados de `listLocalConflicts` sem `status`, identificados por `conflictId`, `entityKey`, `kind`, `opId` ou dados `base`/`local`/`remote`, eram ignorados.
+- **RED:** `legacy_conflict_records_without_status_require_attention` falhou com `expected attention, received synced`; o mesmo teste fixa `{count: 0}` como sem conflito.
+- **GREEN:** objetos só indicam conflito quando há status aberto explícito, marcador/count positivo ou identidade/conteúdo de conflito legado. Metadados desconhecidos/vazios, `{}` e `{count: 0}` permanecem sem evidência; estado explicitamente resolvido continua sem atenção.
+- **Unit focado:** `npm run test:unit -- tests/unit/simple-status.test.js` — PASS, 9/9.
+- **Diff/sintaxe:** `git diff --check` e `node --check` de `status.js` e do teste — PASS.
+- **Hook:** bump automático de cache `10.33 → 10.34` em `src/index.html`, `src/sw.js`, `src/js/sync/sync-diagnostic.js` e `tests/unit/css-architecture.test.js`, incluído no commit.
+- **Commit:** `fix(sync): preserve legacy conflict details`, local nesta worktree; sem push.

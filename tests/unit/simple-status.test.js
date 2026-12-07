@@ -161,6 +161,31 @@ describe('simple sync status', () => {
     }
   });
 
+  it('legacy_conflict_records_without_status_require_attention', () => {
+    const base = {
+      completeness: { complete: true },
+      localDurable: true,
+      pendingWrites: false,
+      activeWork: false,
+      blockingError: null,
+      serverConfirmed: true,
+    };
+    const legacyRecords = [
+      { conflictId: 'conflict-1', base: { title: 'base' }, local: { title: 'local' }, remote: { title: 'remote' } },
+      { entityKey: 'eventos:event-1' },
+      { kind: 'eventos', opId: 'op-1' },
+    ];
+
+    expect(deriveSimpleStatus({ ...base, conflicts: { count: 0 } }).state).toBe('synced');
+    for (const conflict of legacyRecords) {
+      expect(deriveSimpleStatus({ ...base, conflicts: [conflict] }).state).toBe('attention');
+    }
+    expect(deriveSimpleStatus({
+      ...base,
+      conflicts: [{ ...legacyRecords[0], status: 'resolved' }],
+    }).state).toBe('synced');
+  });
+
   it('status_only_keeps_content_and_focus', async () => {
     document.body.innerHTML = `
       <header>
