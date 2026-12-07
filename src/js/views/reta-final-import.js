@@ -11,6 +11,7 @@ import { db, saveRetaFinalDraft, state } from '../store.js?v=8.37';
 import { matchRetaFinalToEditais } from '../logic/reta-final-core.js';
 import { compareRetaFinalImport } from '../logic/reta-final-import-compare.js';
 import { validateRetaFinalPortable } from '../logic/reta-final-portable.js';
+import { validatePlanImport } from '../sync/simple/reta-final.js';
 import {
   appendRetaFinalDraftOperation,
   createRetaFinalDraft,
@@ -114,6 +115,11 @@ export function openRetaFinalPreview(payload) {
   }
 
   const match = matchRetaFinalToEditais(payload, state.editais);
+  const importValidation = validatePlanImport(payload);
+  if (!importValidation.ok) {
+    showToast('JSON de Reta Final inválido: ' + importValidation.reason, 'error');
+    return false;
+  }
   title.textContent = 'Importar Reta Final';
   body.innerHTML = renderPreviewHtml(payload, match);
   saveBtn.textContent = 'Ativar Reta Final';
@@ -135,6 +141,11 @@ export function confirmRetaFinalImport(payload) {
     return openRetaFinalComparison(payload);
   }
   const match = matchRetaFinalToEditais(payload, state.editais);
+  const importValidation = validatePlanImport(payload);
+  if (!importValidation.ok) {
+    showToast('JSON de Reta Final inválido: ' + importValidation.reason, 'error');
+    return false;
+  }
   if ((match.conflicts || []).length) {
     showToast('Importação bloqueada: existem referências ambíguas no arquivo.', 'error');
     return;
@@ -359,6 +370,11 @@ export function openRetaFinalImport() {
       const validation = validateRetaFinalPortable(payload);
       if (!validation.valid) {
         showToast('JSON de Reta Final inválido: ' + validation.errors[0], 'error');
+        return;
+      }
+      const importValidation = validatePlanImport(payload);
+      if (!importValidation.ok) {
+        showToast('JSON de Reta Final inválido: ' + importValidation.reason, 'error');
         return;
       }
       if (payload.versao === 2 && !(state.planejamento?.ativo &&
