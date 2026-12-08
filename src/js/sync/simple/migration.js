@@ -74,6 +74,7 @@ function legacyBlockIds(state) {
           const collection = value.collection || value.entityType || value.type || value.col;
           const id = value.id ?? value.entityId ?? value.key;
           if (collection === 'retaFinalBlocos' && id !== undefined) ids.push(String(id));
+          else if (key.startsWith('retaFinalBlocos:')) ids.push(key.slice('retaFinalBlocos:'.length));
         } else if (key.startsWith('retaFinalBlocos:')) {
           ids.push(key.slice('retaFinalBlocos:'.length));
         }
@@ -226,6 +227,13 @@ export function planRollback({ source, target, postCutoverChanges = [] } = {}) {
       reason: 'post-cutover-changes-must-be-preserved',
       steps: ['freeze-writers', 'export-post-cutover-changes', 'forward-fix-or-reverse-convert'],
     };
+  }
+  if (!isObject(source.state) || !isObject(target.state)) {
+    return { mode: 'blocked', reason: 'rollback-states-required', steps: [] };
+  }
+  const equivalence = auditBusinessEquivalence(source.state, target.state);
+  if (!equivalence.ok) {
+    return { mode: 'blocked', reason: 'semantic-equivalence-failed', steps: equivalence.differences };
   }
   if (!source.manifestHash || !target.manifestHash ||
     target.sourceManifestHash !== source.manifestHash ||

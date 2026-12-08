@@ -136,11 +136,12 @@ describe('simple migration', () => {
   });
 
   it('reverse_conversion_preserves_post_cutover_changes', () => {
-    const rollbackTarget = { manifestHash: 'b', sourceManifestHash: 'a',
+    const rollbackState = createBaseState({ schemaVersion: 12 });
+    const rollbackTarget = { state: rollbackState, manifestHash: 'b', sourceManifestHash: 'a',
       semanticEquivalence: { ok: true, differences: [], targetHash: 'b' } };
-    expect(planRollback({ source: { manifestHash: 'a' }, target: rollbackTarget, postCutoverChanges: [{ id: 'post' }] }).mode)
+    expect(planRollback({ source: { state: rollbackState, manifestHash: 'a' }, target: rollbackTarget, postCutoverChanges: [{ id: 'post' }] }).mode)
       .toBe('forward-recovery');
-    expect(planRollback({ source: { manifestHash: 'a' }, target: rollbackTarget, postCutoverChanges: [] }).mode)
+    expect(planRollback({ source: { state: rollbackState, manifestHash: 'a' }, target: rollbackTarget, postCutoverChanges: [] }).mode)
       .toBe('reverse-conversion');
   });
 
