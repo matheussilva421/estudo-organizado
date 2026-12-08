@@ -225,13 +225,6 @@ export function planRollback({ source, target, postCutoverChanges = [] } = {}) {
   if (!source || !target) {
     return { mode: 'blocked', reason: 'source-and-target-required', steps: [] };
   }
-  if (Array.isArray(postCutoverChanges) && postCutoverChanges.length > 0) {
-    return {
-      mode: 'forward-recovery',
-      reason: 'post-cutover-changes-must-be-preserved',
-      steps: ['freeze-writers', 'export-post-cutover-changes', 'forward-fix-or-reverse-convert'],
-    };
-  }
   if (!isObject(source.state) || !isObject(target.state) ||
     source.state.schemaVersion !== 12 || target.state.schemaVersion !== 12) {
     return { mode: 'blocked', reason: 'rollback-states-required', steps: [] };
@@ -241,6 +234,13 @@ export function planRollback({ source, target, postCutoverChanges = [] } = {}) {
     convertBackupV12(structuredClone(target.state));
   } catch {
     return { mode: 'blocked', reason: 'invalid-rollback-state', steps: [] };
+  }
+  if (Array.isArray(postCutoverChanges) && postCutoverChanges.length > 0) {
+    return {
+      mode: 'forward-recovery',
+      reason: 'post-cutover-changes-must-be-preserved',
+      steps: ['freeze-writers', 'export-post-cutover-changes', 'forward-fix-or-reverse-convert'],
+    };
   }
   const equivalence = auditBusinessEquivalence(source.state, target.state);
   if (!equivalence.ok) {
