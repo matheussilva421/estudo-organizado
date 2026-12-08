@@ -151,10 +151,13 @@ export function confirmRetaFinalImport(payload) {
     return;
   }
   try {
+    if (window.EstudoApp) window.EstudoApp.importInProgress = true;
     activateRetaFinal({ payload });
   } catch (err) {
     showToast(err.message || 'Erro ao ativar a Reta Final.', 'error');
     return;
+  } finally {
+    if (window.EstudoApp) window.EstudoApp.importInProgress = false;
   }
   invalidateDiscCache();
   invalidateDashCaches();

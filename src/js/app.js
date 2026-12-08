@@ -227,6 +227,10 @@ async function completeInitialization(options = {}) {
   }
 
   if (v1GenerationBlocked) return;
+  if (window.EstudoApp) {
+    window.EstudoApp.recoverySafe = true;
+    window.EstudoApp.importInProgress = false;
+  }
   // Render UI first — user can interact, sync only runs on manual click.
   navigate('home');
 
@@ -245,6 +249,7 @@ async function completeInitialization(options = {}) {
 }
 
 function showInitializationError(err) {
+  if (window.EstudoApp) window.EstudoApp.recoverySafe = false;
   console.error('Falha ao inicializar o aplicativo:', err);
   const content = document.getElementById('main-content');
   if (content) {

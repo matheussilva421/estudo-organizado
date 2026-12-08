@@ -31,9 +31,11 @@ if ('serviceWorker' in navigator) {
     return {
       timerActive,
       dirtyForm,
-      localCommitInProgress: app?.localCommitInProgress === true,
-      importInProgress: app?.importInProgress === true,
-      recoverySafe: Boolean(app?.db && state),
+      // Without an explicit lifecycle provider these flags are unknown, not
+      // safe. An update must wait for the app to confirm completion.
+      localCommitInProgress: app?.saveTimeout === true ? true : undefined,
+      importInProgress: app?.importInProgress === true ? true : undefined,
+      recoverySafe: app?.recoverySafe === true,
     };
   }
 

@@ -1,4 +1,4 @@
-const APP_VERSION = '10.47';
+const APP_VERSION = '10.48';
 const CACHE_NAME = `estudo-organizado-v${APP_VERSION}`;
 
 const ASSET_PATHS = [
@@ -312,6 +312,35 @@ function cacheFirst(request) {
   });
 }
 
+function assetCachePolicy(request) {
+  if (request.mode === 'navigate' || request.destination === 'document') return 'navigation';
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return 'passthrough';
+  const currentVersion = url.searchParams.get('v') === APP_VERSION;
+  const listedCurrentAsset = ASSETS.some((asset) => {
+    const listed = new URL(asset, self.location.href);
+    return listed.pathname === url.pathname && currentVersion;
+  });
+  if (listedCurrentAsset) return 'immutable';
+  if (/\.(?:m?js|css)$/i.test(url.pathname)) return 'revalidate';
+  return 'passthrough';
+}
+
+function revalidateWithCache(request) {
+  return caches.open(CACHE_NAME).then(async (cache) => {
+    const cached = await cache.match(request) ||
+      await cache.match(request, { ignoreSearch: true });
+    try {
+      const response = await fetch(request);
+      if (response.ok) cache.put(request, response.clone()).catch(() => {});
+      return response;
+    } catch (error) {
+      if (cached) return cached;
+      throw error;
+    }
+  });
+}
+
 // Fetch Event — route by asset type
 self.addEventListener('fetch', (evt) => {
   if (evt.request.method !== 'GET') return;
@@ -349,12 +378,13 @@ self.addEventListener('fetch', (evt) => {
     return;
   }
 
-  // Scripts and styles: stale-while-revalidate for speed
+  // Scripts and styles: immutable only when the current release manifest
+  // proves identity; unknown and legacy query suffixes revalidate.
   if (dest === 'script' || dest === 'style' || isShellAssetRequest(url)) {
-    const request = isShellAssetRequest(url)
-      ? new Request(evt.request, { cache: 'no-store' })
-      : evt.request;
-    evt.respondWith(staleWhileRevalidate(request));
+    const policy = assetCachePolicy(evt.request);
+    evt.respondWith(policy === 'immutable'
+      ? cacheFirst(evt.request)
+      : revalidateWithCache(evt.request));
     return;
   }
 
