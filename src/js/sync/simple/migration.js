@@ -236,6 +236,12 @@ export function planRollback({ source, target, postCutoverChanges = [] } = {}) {
     source.state.schemaVersion !== 12 || target.state.schemaVersion !== 12) {
     return { mode: 'blocked', reason: 'rollback-states-required', steps: [] };
   }
+  try {
+    convertBackupV12(structuredClone(source.state));
+    convertBackupV12(structuredClone(target.state));
+  } catch {
+    return { mode: 'blocked', reason: 'invalid-rollback-state', steps: [] };
+  }
   const equivalence = auditBusinessEquivalence(source.state, target.state);
   if (!equivalence.ok) {
     return { mode: 'blocked', reason: 'semantic-equivalence-failed', steps: equivalence.differences };
