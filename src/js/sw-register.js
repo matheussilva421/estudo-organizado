@@ -36,7 +36,9 @@ if ('serviceWorker' in navigator) {
       localCommitInProgress: app?.localCommitInProgress === true ||
         window.__ESTUDO_LOCAL_COMMIT_ACTIVE__ === true ||
         Number(window.__ESTUDO_LOCAL_COMMIT_COUNT__) > 0 ||
+        window.__ESTUDO_LOCAL_COMMIT_FAILED__ === true ||
         Boolean(app?.saveTimeout),
+      localCommitFailed: window.__ESTUDO_LOCAL_COMMIT_FAILED__ === true,
       importInProgress: app?.importInProgress === true,
       recoverySafe: app?.recoverySafe === true,
     };
@@ -45,6 +47,7 @@ if ('serviceWorker' in navigator) {
   function getUnsafeReason(state) {
     if (state.timerActive !== false) return 'o cronômetro está ativo';
     if (state.dirtyForm !== false) return 'há alterações de formulário ainda não salvas';
+    if (state.localCommitFailed === true) return 'a gravação local falhou e precisa ser recuperada';
     if (state.localCommitInProgress !== false) return 'uma gravação local está em andamento';
     if (state.importInProgress !== false) return 'uma importação está em andamento';
     if (state.recoverySafe !== true) return 'a recuperação local ainda não foi confirmada';
@@ -68,6 +71,7 @@ if ('serviceWorker' in navigator) {
           timerActive: state?.timerActive,
           dirtyForm: state?.dirtyForm,
           localCommitInProgress: state?.localCommitInProgress,
+          localCommitFailed: state?.localCommitFailed,
           importInProgress: state?.importInProgress,
           recoverySafe: state?.recoverySafe,
         };

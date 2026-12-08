@@ -659,6 +659,7 @@ export function saveStateToDB(
     if (typeof window !== 'undefined') {
       window.__ESTUDO_LOCAL_COMMIT_COUNT__ = (Number(window.__ESTUDO_LOCAL_COMMIT_COUNT__) || 0) + 1;
       window.__ESTUDO_LOCAL_COMMIT_ACTIVE__ = true;
+      window.__ESTUDO_LOCAL_COMMIT_FAILED__ = false;
       if (window.EstudoApp) window.EstudoApp.localCommitInProgress = true;
     }
   } catch {
@@ -773,6 +774,9 @@ export function saveStateToDB(
       if (settled) return;
       settled = true;
       releaseLocalCommit();
+      try {
+        if (typeof window !== 'undefined') window.__ESTUDO_LOCAL_COMMIT_FAILED__ = false;
+      } catch {}
       if (v1Scope && stateSnapshot) {
         v1BaselineScope = v1Scope;
         v1BaselineState = structuredClone(stateSnapshot);
@@ -810,11 +814,17 @@ export function saveStateToDB(
     };
 
     transaction.onerror = () => {
+      try {
+        if (typeof window !== 'undefined') window.__ESTUDO_LOCAL_COMMIT_FAILED__ = true;
+      } catch {}
       releaseLocalCommit();
       rejectOnce(transaction.error || new Error('Transaction failed'));
     };
 
     transaction.onabort = () => {
+      try {
+        if (typeof window !== 'undefined') window.__ESTUDO_LOCAL_COMMIT_FAILED__ = true;
+      } catch {}
       releaseLocalCommit();
       rejectOnce(transaction.error || new Error('Transaction aborted'));
     };
