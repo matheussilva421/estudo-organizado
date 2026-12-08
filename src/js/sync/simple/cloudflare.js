@@ -24,8 +24,21 @@ function scopeKey(scope) {
 function snapshotSignature(projection, recovery) {
   try {
     return sha256Utf8(JSON.stringify({
-      projection: projection?.data ?? null,
-      recovery: recovery?.state ?? recovery?.data ?? recovery ?? null,
+      projection: {
+        data: projection?.data ?? null,
+        completeness: projection?.completeness ?? null,
+        expectedKinds: projection?.expectedKinds ?? null,
+        pendingByKind: projection?.pendingByKind ?? null,
+        errorsByKind: projection?.errorsByKind ?? null,
+        scope: projection?.scope ?? null,
+      },
+      recovery: {
+        state: recovery?.state ?? recovery?.data ?? recovery ?? null,
+        pendingUnconfirmed: recovery?.pendingUnconfirmed ?? null,
+        drafts: recovery?.drafts ?? null,
+        pendingOperations: recovery?.pendingOperations ?? null,
+        recoveryEnvelope: recovery?.recoveryEnvelope ?? recovery?.envelope ?? null,
+      },
     }));
   } catch {
     return `unhashed-${Date.now()}-${Math.random()}`;

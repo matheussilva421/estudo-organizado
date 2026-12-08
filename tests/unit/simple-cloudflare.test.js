@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createBaseState } from '../helpers/state-builders.js';
+import { createBaseState, createEdital } from '../helpers/state-builders.js';
 import { normalizeStateRecords } from '../../src/js/sync/simple/domain-commands.js';
 import { createProjection, applyDelta } from '../../src/js/sync/simple/projection.js';
 import { syncCloudflareNow } from '../../src/js/sync/simple/cloudflare.js';
@@ -167,6 +167,37 @@ describe('manual independent Cloudflare snapshots', () => {
     expect(secondResult.state).toBe('verified');
     expect(secondResult.backupId).not.toBe(firstResult.backupId);
     expect([...transport.snapshots.values()]).toHaveLength(2);
+  });
+
+  it('incomplete_snapshot_with_same_data_is_not_deduplicated_as_complete', async () => {
+    let releaseFirst;
+    const transport = fakeTransport({
+      putSnapshot: vi.fn(envelope => new Promise(resolve => {
+        releaseFirst = () => {
+          transport.snapshots.set(envelope.backupId, structuredClone(envelope));
+          resolve({ accepted: true, backupId: envelope.backupId, contentHash: envelope.contentHash });
+        };
+      })),
+    });
+    const uniqueState = createBaseState({
+      schemaVersion: 12,
+      editais: [createEdital({ id: 'incomplete-case-edital', nome: 'Caso concorrente' })],
+    });
+    const complete = fixture(baseScope, uniqueState);
+    const incomplete = {
+      ...complete,
+      projection: createProjection({ scope: baseScope, expectedKinds: KINDS }),
+    };
+
+    const first = syncCloudflareNow({ ...complete, transport });
+    const second = syncCloudflareNow({ ...incomplete, transport });
+    await vi.waitFor(() => expect(transport.putSnapshot).toHaveBeenCalledTimes(1));
+    releaseFirst();
+    const [completeResult, incompleteResult] = await Promise.all([first, second]);
+
+    expect(completeResult.state).toBe('verified');
+    expect(incompleteResult.state).toBe('blocked');
+    expect(transport.putSnapshot).toHaveBeenCalledTimes(1);
   });
 
   it('401_429_no_retry_storm', async () => {
