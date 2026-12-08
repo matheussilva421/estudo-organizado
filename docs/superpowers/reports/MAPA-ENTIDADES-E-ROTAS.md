@@ -79,3 +79,32 @@ Esta é a tabela de cobertura a ser preenchida nas tarefas seguintes. `NOT_RUN` 
 O repositório já contém `tests/emulator/v1-next-benchmark.test.js`, fixture sintética de 238 documentos (90 eventos, 140 blocos RF, edits e RF de 140 blocos) e contadores no limite das chamadas SDK do T1. Suas métricas não foram executadas/reutilizadas como benchmark atual neste T01 e não medem faturamento/overhead de rede. O benchmark comparável pedido (cold/warm open, CRUD, import A/delete A/import B, capacidade 256, reload offline, dois clientes, idle 10 min, reads/writes/documentos/bytes/latência/long tasks/renderizações e perfis Chromium com/sem SW) permanece **NOT_RUN**. Na inspeção já realizada, o jar do Firestore Emulator existe, mas Java, pacote Firebase Rules Testing instalado para execução de emulator e cache Playwright Chromium não estavam disponíveis; nenhum download/instalação foi iniciado. Assim, não alegar PASS de Emulator, Chromium, SW, multi-client real, idle ou performance.
 
 G1 de dados/dispositivos externos segue BLOCKED conforme T00; não bloqueia o guard sintético. Nenhuma leitura/escrita de backend real, Rules remotas, hosting, Cloudflare KV ou conta particular ocorreu. T02–T14 devem substituir esta tabela somente com evidência identificada por SHA/fixture/ambiente; T15+ exigem gates expressos do GOAL.
+
+## Fechamento T14 — matriz de aceite A01–A20
+
+O fechamento abaixo não promove testes unitários a homologação de jornada. O aceite A01–A19 permanece `NOT_RUN` porque não houve Chromium, Emulator, perfil persistente, dois clientes reais nem medição de consumo. A20 permanece `BLOCKED / NOT_RUN` por falta do inventário acadêmico/dispositivo e porque qualquer ação em produção exige G4. A coluna de evidência local registra apenas o que foi executado neste worktree.
+
+| ID | Estado de aceite em T14 | Evidência local disponível | Motivo da não homologação |
+|---|---|---|---|
+| A01 | NOT_RUN | `simple-session`, `simple-authority`, `simple-projection` PASS | Login/cache frio/troca de UID não executados no Emulator/Chromium |
+| A02 | NOT_RUN | `simple-recovery`, `simple-projection`, store/IndexedDB unitários PASS | Reload offline e perfil persistente não executados |
+| A03 | NOT_RUN | `simple-repository`, `simple-domain-commands` PASS | Jornada CRUD com SDK real/Emulator não executada |
+| A04 | NOT_RUN | `simple-reta-final`, `reta-final-events`, `logic-cycle-imports` PASS | A→delete→B, replacement e segundo cliente só em Emulator/Chromium |
+| A05 | NOT_RUN | Suítes unitárias de calendário/Ciclo existentes PASS na regressão | Jornada visual e de slots não executada em navegador |
+| A06 | NOT_RUN | `simple-sw-policy`, `sw-register`, testes de timer PASS | Cronômetro/Pomodoro/sessão e atualização SW não exercitados em runtime |
+| A07 | NOT_RUN | CRUD/importação unitários PASS | Cascata, importação e progresso não homologados em jornada |
+| A08 | NOT_RUN | Suítes de revisões/hábitos PASS na regressão | Fluxo integrado de revisões/hábitos/banca não executado |
+| A09 | NOT_RUN | Contratos de views/dispatcher PASS | Home, Organizer, dashboard e estabilidade visual não abertos em Chromium |
+| A10 | NOT_RUN | `simple-multidevice.spec.js` existe; unitários de escopo PASS | Nenhum navegador persistente/dispositivo disponível |
+| A11 | NOT_RUN | Projeção/recovery/tombstones unitários PASS | Edição concorrente real e cliente antigo não executados |
+| A12 | NOT_RUN | Sessão/repositório/rejeição/ACK simulados PASS | Rules não compiladas no Emulator; quota e ambiguidade real não medidas |
+| A13 | NOT_RUN | `simple-manual-firestore`, `sync-manual` PASS | Botão em navegador e nova escrita durante espera não exercitados |
+| A14 | NOT_RUN | `simple-cloudflare`, `simple-backup` PASS | Nenhum transporte imutável/KV real; Worker atual é recusado pelo contrato |
+| A15 | NOT_RUN | Backup/restore/import-export unitários PASS | Round-trip em perfil isolado e Drive real não executados |
+| A16 | NOT_RUN | `simple-migration` 12/12 PASS | Migração/restauração real não executada; Emulator ausente |
+| A17 | NOT_RUN | Política SW e roteamento de cache unitários PASS | PWA de duas releases e profiling não executados |
+| A18 | NOT_RUN | Nenhuma medição de consumo comparável | Benchmark de 10 min e quotas não executados |
+| A19 | NOT_RUN | Regras estáticas e testes unitários de autoridade PASS | Emulator de Rules e cenários adversariais não executados |
+| A20 | BLOCKED / NOT_RUN | Produção confirmada em 10.21; candidato local 10.68 | G1 acadêmico/dispositivo indisponível e G4 não concedido |
+
+Consequência: G3 não está fechado e nenhum corte pode ser apresentado como seguro. A matriz não autoriza T15 e não substitui homologação real.
