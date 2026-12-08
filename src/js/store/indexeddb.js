@@ -678,6 +678,9 @@ export function saveStateToDB(
     try {
       transaction = db.transaction([STORE_NAME, ...v1Stores], 'readwrite');
     } catch (error) {
+      try {
+        if (typeof window !== 'undefined') window.__ESTUDO_LOCAL_COMMIT_FAILED__ = true;
+      } catch {}
       releaseLocalCommit();
       rejectOnce(error);
       return;
