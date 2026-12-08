@@ -57,6 +57,27 @@ function tombstonedBlockIds(records) {
   }).filter(Boolean);
 }
 
+function legacyBlockIds(state) {
+  const entries = Array.isArray(state?.syncTombstones) ? state.syncTombstones :
+    state?.config?.entityTombstones && Array.isArray(state.config.entityTombstones)
+      ? state.config.entityTombstones : [];
+  return entries.map(item => {
+    const collection = item?.collection || item?.entityType || item?.type || item?.col;
+    const id = item?.id ?? item?.entityId ?? item?.key;
+    return collection === 'retaFinalBlocos' ? String(id) : null;
+  }).filter(Boolean);
+}
+
+function stateWithoutBlocks(state, ids) {
+  if (!ids.length) return state;
+  const next = clone(state);
+  const blocks = next?.planejamento?.retaFinal?.blocos;
+  if (Array.isArray(blocks)) {
+    next.planejamento.retaFinal.blocos = blocks.filter(block => !ids.includes(String(block?.id)));
+  }
+  return next;
+}
+
 function mergeRecordSets(states, conflicts) {
   const merged = {};
   states.forEach((state, index) => {
@@ -91,6 +112,7 @@ export function convertLegacy({ scope, localSnapshots, remoteRecords, receipts =
   }
   if (!state) throw new TypeError('Migration source is unavailable.');
   let states = statesFromSnapshots(localSnapshots);
+  if (!states.length && state) states = [state];
   if (planRevision && states.length) {
     try {
       const revision = resolveVisiblePlanRevision(planRevision.pointer, planRevision.records);
@@ -103,13 +125,19 @@ export function convertLegacy({ scope, localSnapshots, remoteRecords, receipts =
       conflicts.push({ type: 'plan-revision-incomplete', reason: error?.code || error?.message });
     }
   }
-  const mergedConflicts = clone(conflicts);
-  const converted = states.length > 1
-    ? { records: mergeRecordSets(states, mergedConflicts), manifestDraft: convertBackupV12(state).manifestDraft }
-    : convertBackupV12(state);
-  const records = clone(converted.records);
-  const deletedBlocks = tombstonedBlockIds(records);
   const unresolved = [];
+  const mergedConflicts = clone(conflicts);
+  const snapshotCount = states.length;
+  const allSnapshots = snapshotCount > 1 ? clone(states) : undefined;
+  if (states.length > 1) {
+    unresolved.push({ type: 'multiple-snapshots', count: states.length });
+    states = [states[0]];
+  }
+  const deletedBlockIds = legacyBlockIds(states[0]);
+  const convertibleState = stateWithoutBlocks(states[0], deletedBlockIds);
+  const converted = convertBackupV12(convertibleState);
+  const records = clone(converted.records);
+  const deletedBlocks = tombstonedBlockIds(records).concat(deletedBlockIds);
   for (const receipt of receipts || []) {
     const status = String(receipt?.status || receipt?.state || '').toLowerCase();
     if (!['confirmed', 'acknowledged', 'acked'].includes(status)) {
@@ -151,14 +179,22 @@ export function convertLegacy({ scope, localSnapshots, remoteRecords, receipts =
         ? 'confirmed' : 'unresolved'])),
     conflicts: mergedConflicts,
     unresolved,
-    recovery: { receipts: clone(receipts), conflicts: mergedConflicts },
+    recovery: { receipts: clone(receipts), conflicts: mergedConflicts, snapshots: allSnapshots },
   };
 }
 
 export function verifySemanticEquivalence(source, converted) {
   try {
+    const normalizedSource = clone(source);
+    const deleted = (converted.manifest?.deletedIds || [])
+      .filter(value => value.startsWith('retaFinalBlocos:'))
+      .map(value => value.slice('retaFinalBlocos:'.length));
+    if (deleted.length && Array.isArray(normalizedSource?.planejamento?.retaFinal?.blocos)) {
+      normalizedSource.planejamento.retaFinal.blocos =
+        normalizedSource.planejamento.retaFinal.blocos.filter(block => !deleted.includes(String(block?.id)));
+    }
     const reconstructed = reconstituteBackupV12(converted.records);
-    return auditBusinessEquivalence(source, reconstructed);
+    return auditBusinessEquivalence(normalizedSource, reconstructed);
   } catch (error) {
     return { ok: false, differences: [{ path: '$', kind: 'invalid-conversion', reason: error.message }] };
   }
@@ -175,7 +211,10 @@ export function planRollback({ source, target, postCutoverChanges = [] } = {}) {
       steps: ['freeze-writers', 'export-post-cutover-changes', 'forward-fix-or-reverse-convert'],
     };
   }
-  if (!source.manifestHash || !target.manifestHash || target.semanticEquivalenceVerified !== true) {
+  if (!source.manifestHash || !target.manifestHash ||
+    target.semanticEquivalence?.ok !== true ||
+    !Array.isArray(target.semanticEquivalence.differences) ||
+    target.semanticEquivalence.differences.length > 0) {
     return { mode: 'blocked', reason: 'semantic-equivalence-not-proven', steps: [] };
   }
   return {

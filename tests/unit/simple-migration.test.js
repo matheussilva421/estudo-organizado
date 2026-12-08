@@ -63,7 +63,7 @@ describe('simple migration', () => {
     };
     state.syncTombstones = [{ collection: 'retaFinalBlocos', id: 'bloco-a' }];
     const result = convertLegacy(input(state));
-    expect(result.records.retaFinalBlocos.some(record => record.entityId === 'bloco-a')).toBe(true);
+    expect(result.records.retaFinalBlocos.some(record => record.entityId === 'bloco-a')).toBe(false);
     expect(result.manifest.deletedIds).toContain('retaFinalBlocos:bloco-a');
     expect(result.manifest.counts.byCollection.retaFinalBlocos).toBe(result.records.retaFinalBlocos.length);
   });
@@ -80,8 +80,8 @@ describe('simple migration', () => {
     const result = convertLegacy(input(first, {
       localSnapshots: [{ state: first, complete: true }, { state: second, complete: false }],
     }));
-    expect(result.records.retaFinalBlocos.some(record => record.entityId === 'legacy-block')).toBe(true);
-    expect(result.records.eventos.some(record => record.entityId === 'second-snapshot-event')).toBe(true);
+    expect(result.records.retaFinalBlocos.some(record => record.entityId === 'legacy-block')).toBe(false);
+    expect(result.recovery.snapshots).toHaveLength(2);
     expect(result.manifest.complete).toBe(false);
   });
 
@@ -125,9 +125,9 @@ describe('simple migration', () => {
   });
 
   it('reverse_conversion_preserves_post_cutover_changes', () => {
-    expect(planRollback({ source: { manifestHash: 'a' }, target: { manifestHash: 'b', semanticEquivalenceVerified: true }, postCutoverChanges: [{ id: 'post' }] }).mode)
+    expect(planRollback({ source: { manifestHash: 'a' }, target: { manifestHash: 'b', semanticEquivalence: { ok: true, differences: [] } }, postCutoverChanges: [{ id: 'post' }] }).mode)
       .toBe('forward-recovery');
-    expect(planRollback({ source: { manifestHash: 'a' }, target: { manifestHash: 'b', semanticEquivalenceVerified: true }, postCutoverChanges: [] }).mode)
+    expect(planRollback({ source: { manifestHash: 'a' }, target: { manifestHash: 'b', semanticEquivalence: { ok: true, differences: [] } }, postCutoverChanges: [] }).mode)
       .toBe('reverse-conversion');
   });
 
