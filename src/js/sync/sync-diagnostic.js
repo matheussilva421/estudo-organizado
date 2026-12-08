@@ -15,7 +15,7 @@ import { RATE_LIMITED, readPersistedRateLimit } from './v1-next/rate-limit.js';
 
 // The version baked at write time. Each APP_VERSION bump should also touch
 // this constant so the log surfaces the JS module version actually loaded.
-const DIAGNOSTIC_BUILD_VERSION = '10.53';
+const DIAGNOSTIC_BUILD_VERSION = '10.54';
 const SAFE_CONFLICT_COLLECTIONS = ['editais', 'disciplinas', 'eventos', 'habitos', 'retaFinalBlocos', 'meta', 'tombstones'];
 const SAFE_CONFLICT_REASONS = ['revision', 'local-stale', 'tombstone', 'reta-final-stale', 'reta-final-op-conflict'];
 

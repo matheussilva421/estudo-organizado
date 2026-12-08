@@ -627,15 +627,6 @@ export function saveStateToDB(
       }
     } catch {}
   };
-  try {
-    if (typeof window !== 'undefined') {
-      window.__ESTUDO_LOCAL_COMMIT_COUNT__ = (Number(window.__ESTUDO_LOCAL_COMMIT_COUNT__) || 0) + 1;
-      window.__ESTUDO_LOCAL_COMMIT_ACTIVE__ = true;
-      if (window.EstudoApp) window.EstudoApp.localCommitInProgress = true;
-    }
-  } catch {
-    // The lifecycle hook is advisory; the IndexedDB transaction remains authoritative.
-  }
   const localCommitStart = performance.now();
 
   if (!_stateRef.config) _stateRef.config = {};
@@ -651,7 +642,6 @@ export function saveStateToDB(
   if (v1Stores.some((storeName) => !db.objectStoreNames.contains(storeName))) {
     const error = new Error('V1 local stores are unavailable');
     if (emitUserSaveStatus) emitSaveStatus('error', { detail: describeSaveFailure(error) });
-    releaseLocalCommit();
     return Promise.reject(error);
   }
   const stateSnapshot = activeContext ? structuredClone(_stateRef) : null;
@@ -662,6 +652,15 @@ export function saveStateToDB(
     ? v1BaselineState
     : null;
 
+  try {
+    if (typeof window !== 'undefined') {
+      window.__ESTUDO_LOCAL_COMMIT_COUNT__ = (Number(window.__ESTUDO_LOCAL_COMMIT_COUNT__) || 0) + 1;
+      window.__ESTUDO_LOCAL_COMMIT_ACTIVE__ = true;
+      if (window.EstudoApp) window.EstudoApp.localCommitInProgress = true;
+    }
+  } catch {
+    // The lifecycle hook is advisory; the IndexedDB transaction remains authoritative.
+  }
   return new Promise((resolve, reject) => {
     let settled = false;
     const rejectOnce = (err) => {
