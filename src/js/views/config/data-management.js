@@ -36,6 +36,7 @@ import {
   isBackupEnvelope,
   previewRestore as previewVerifiedRestore,
   registerSimpleBackupAdapter,
+  restoreWithExpectedFingerprint,
   validateBackupEnvelope,
 } from '../../sync/simple/backup.js?v=8.37';
 import { renderRestoreImpactSummary } from './backup-settings.js?v=8.37';
@@ -277,7 +278,7 @@ export async function previewVerifiedBackupRestore(envelope, file = { name: 'bac
           showToast('O estado ou os conflitos mudaram após a prévia; revise o backup novamente antes de restaurar.', 'error');
           return false;
         }
-        return adapter.restore(envelope);
+        return restoreWithExpectedFingerprint(adapter, envelope, currentFingerprint);
       } catch {
         showToast('Não foi possível criar um backup local verificável; a restauração foi cancelada.', 'error');
         return false;

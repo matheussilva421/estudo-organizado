@@ -20,7 +20,11 @@ const OPERATIONAL_KEYS = new Set([
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 let simpleBackupAdapter = null;
 
-/** Explicit installation keeps the product's legacy backup path as the default. */
+/**
+ * Explicit installation keeps the product's legacy backup path as the default.
+ * The adapter's restore(envelope, { expectedFingerprint }) must compare the
+ * fingerprint atomically with its mutation and reject mismatches.
+ */
 export function registerSimpleBackupAdapter(adapter) {
   if (adapter === null) {
     simpleBackupAdapter = null;
@@ -40,6 +44,15 @@ export function registerSimpleBackupAdapter(adapter) {
 
 export function getSimpleBackupAdapter() {
   return simpleBackupAdapter;
+}
+
+/** Delegate restore with the fingerprint the adapter must compare atomically before mutation. */
+export async function restoreWithExpectedFingerprint(adapter, envelope, expectedFingerprint) {
+  if (typeof adapter?.restore !== 'function' ||
+    typeof expectedFingerprint !== 'string' || !expectedFingerprint) {
+    throw new Error('A restore adapter and expected state fingerprint are required.');
+  }
+  return adapter.restore(envelope, { expectedFingerprint });
 }
 
 export async function createVerifiedPreRestoreBackup(adapter = simpleBackupAdapter, { expectedScope } = {}) {

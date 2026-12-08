@@ -9,6 +9,7 @@ import {
   getSimpleBackupAdapter,
   previewRestore,
   registerSimpleBackupAdapter,
+  restoreWithExpectedFingerprint,
   validateBackupEnvelope,
 } from '../../src/js/sync/simple/backup.js';
 import { createBaseState, createEvento } from '../helpers/state-builders.js';
@@ -331,6 +332,25 @@ describe('simple backup envelope', () => {
     } finally {
       uninstall();
     }
+  });
+
+  it('restore_aborts_atomically_when_expected_fingerprint_is_stale', async () => {
+    let currentFingerprint = 'changed-before-atomic-restore';
+    let mutated = false;
+    const adapter = {
+      restore: vi.fn(async (_envelope, { expectedFingerprint }) => {
+        if (currentFingerprint !== expectedFingerprint) throw new Error('state fingerprint mismatch');
+        mutated = true;
+      }),
+    };
+
+    await expect(restoreWithExpectedFingerprint(adapter, { format: 'verified-envelope' }, 'preview-fingerprint'))
+      .rejects.toThrow(/fingerprint mismatch/i);
+
+    expect(adapter.restore).toHaveBeenCalledWith(
+      { format: 'verified-envelope' }, { expectedFingerprint: 'preview-fingerprint' },
+    );
+    expect(mutated).toBe(false);
   });
 
   it('drive_is_not_automatic_writer', async () => {

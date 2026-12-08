@@ -11,6 +11,8 @@ describe('views/config-view.js', () => {
   let driveSync;
   let simpleBackup;
   let simpleAdapter;
+  let adapterCurrentFingerprint;
+  let adapterRestoreMutated;
   let installedSimpleAdapter;
   let configView;
 
@@ -98,8 +100,13 @@ describe('views/config-view.js', () => {
       createPreRestoreBackup: vi.fn(async () => ({ format: 'verified-envelope', backupId: 'pre-restore' })),
       persistPreRestoreBackup: vi.fn(async () => true),
       getStateFingerprint: vi.fn(async () => 'synthetic-fingerprint'),
-      restore: vi.fn(),
+      restore: vi.fn(async (_envelope, { expectedFingerprint } = {}) => {
+        if (expectedFingerprint !== adapterCurrentFingerprint) throw new Error('atomic fingerprint mismatch');
+        adapterRestoreMutated = true;
+      }),
     };
+    adapterCurrentFingerprint = 'synthetic-fingerprint';
+    adapterRestoreMutated = false;
     installedSimpleAdapter = null;
     simpleBackup = {
       buildBackupEnvelope: vi.fn(async () => ({ format: 'verified-envelope' })),
@@ -120,6 +127,8 @@ describe('views/config-view.js', () => {
         installedSimpleAdapter = adapter;
         return () => { installedSimpleAdapter = null; };
       }),
+      restoreWithExpectedFingerprint: vi.fn((adapter, envelope, expectedFingerprint) =>
+        adapter.restore(envelope, { expectedFingerprint })),
     };
     vi.doMock('../../src/js/backup-restore.js?v=8.37', () => ({
       previewRestoreImpact: vi.fn(() => ({
@@ -316,8 +325,10 @@ describe('views/config-view.js', () => {
       expect(appModule.openModal).toHaveBeenCalledWith('modal-prompt');
       document.getElementById('modal-prompt-save').click();
       await vi.waitFor(() => expect(simpleBackup.createVerifiedPreRestoreBackup).toHaveBeenCalled());
-      await vi.waitFor(() => expect(simpleAdapter.restore).toHaveBeenCalledWith({ format: 'verified-envelope' }));
-      expect(simpleAdapter.restore).toHaveBeenCalledWith({ format: 'verified-envelope' });
+      await vi.waitFor(() => expect(simpleAdapter.restore).toHaveBeenCalledWith(
+        { format: 'verified-envelope' }, { expectedFingerprint: 'synthetic-fingerprint' },
+      ));
+      expect(adapterRestoreMutated).toBe(true);
       expect(simpleBackup.createVerifiedPreRestoreBackup.mock.invocationCallOrder[0])
         .toBeLessThan(simpleAdapter.restore.mock.invocationCallOrder[0]);
     });
@@ -396,6 +407,31 @@ describe('views/config-view.js', () => {
       expect(simpleAdapter.restore).not.toHaveBeenCalled();
       expect(appModule.showToast).toHaveBeenCalledWith(
         'O estado ou os conflitos mudaram após a prévia; revise o backup novamente antes de restaurar.', 'error');
+    });
+
+    it('adapter rejects a fingerprint race atomically before mutation', async () => {
+      simpleAdapter.getStateFingerprint
+        .mockResolvedValueOnce('preview-fingerprint')
+        .mockResolvedValueOnce('preview-fingerprint')
+        .mockResolvedValueOnce('preview-fingerprint')
+        .mockResolvedValueOnce('preview-fingerprint');
+      simpleAdapter.restore.mockImplementationOnce(async (_envelope, { expectedFingerprint }) => {
+        adapterCurrentFingerprint = 'changed-at-restore-boundary';
+        if (expectedFingerprint !== adapterCurrentFingerprint) throw new Error('atomic fingerprint mismatch');
+        adapterRestoreMutated = true;
+      });
+      document.body.innerHTML = `
+        <div id="modal-prompt"><span id="modal-prompt-title"></span>
+          <div id="modal-prompt-body"></div><button id="modal-prompt-save"></button></div>`;
+      configView.setSimpleBackupAdapter(simpleAdapter);
+      await configView.previewVerifiedBackupRestore({ format: 'verified-envelope' });
+      document.getElementById('modal-prompt-save').click();
+      await vi.waitFor(() => expect(simpleAdapter.restore).toHaveBeenCalled());
+
+      expect(simpleAdapter.restore).toHaveBeenCalledWith(
+        { format: 'verified-envelope' }, { expectedFingerprint: 'preview-fingerprint' },
+      );
+      expect(adapterRestoreMutated).toBe(false);
     });
 
     it('aborts restore when conflicts appear after persisted pre-restore backup', async () => {
