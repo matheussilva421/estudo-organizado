@@ -1,0 +1,229 @@
+import { validateBackupPayload, previewRestoreImpact } from '../../backup-restore.js';
+import { createExportableState } from '../../store/export-state.js';
+import { captureConsistentState, getCompleteness } from './projection.js';
+import { sha256Utf8 } from '../v1-next/sha256.js';
+
+const FORMAT = 'estudo-organizado.backup';
+const ENVELOPE_VERSION = 1;
+const HASH_ALGORITHM = 'canonical-json-v1+sha256';
+const PARTIAL_LABEL = 'BACKUP PARCIAL — não representa uma cópia completa restaurável';
+const SECRET_KEY = /token|credential|password|secret|authorization|client.?secret|cache/i;
+const OPERATIONAL_KEYS = new Set([
+  'driveFileId', 'lastSync', 'localBackupAt', 'cfUrl', 'cfTokenSaved', 'cfConflict',
+  'cfRemoteUpdatedAt', 'cfLastSyncAt', 'cfLastError', '_lastUpdated',
+  'syncMergeConflicts', 'cfSyncEnabled', 'firestoreSync', 'entitySync',
+  'globalSyncPaused', 'manualSyncHistory', 'lastManualSyncResults', 'lastManualSyncAt',
+  'syncPerformance', 'syncHealth', 'lastEnvelopeBytes', '_timerStart', 'cache', 'caches',
+]);
+
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function canonicalJson(value) {
+  if (value === null || typeof value !== 'object') {
+    const encoded = JSON.stringify(value);
+    if (encoded === undefined) throw new TypeError('Backup contains a non-JSON value.');
+    return encoded;
+  }
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) {
+    throw new TypeError('Backup contains a non-plain object.');
+  }
+  return `{${Object.keys(value).sort().map(key =>
+    `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
+}
+
+function sanitize(value) {
+  if (Array.isArray(value)) return value.map(sanitize);
+  if (!isObject(value)) return value;
+  const clean = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (SECRET_KEY.test(key) || OPERATIONAL_KEYS.has(key)) continue;
+    clean[key] = sanitize(item);
+  }
+  return clean;
+}
+
+function freezeDeep(value) {
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
+  Object.freeze(value);
+  Object.values(value).forEach(freezeDeep);
+  return value;
+}
+
+function createBackupId() {
+  if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let index = 0; index < bytes.length; index++) bytes[index] = Math.random() * 256;
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function hashable(envelope) {
+  const { contentHash: _contentHash, ...unsigned } = envelope;
+  return unsigned;
+}
+
+function readRecoveryState(recovery) {
+  if (!isObject(recovery)) return null;
+  if (isObject(recovery.state)) return recovery.state;
+  if (isObject(recovery.data) && Number(recovery.data.schemaVersion)) return recovery.data;
+  if (Number(recovery.schemaVersion)) return recovery;
+  return null;
+}
+
+function projectionSnapshot(projection, evidence, allowPartial) {
+  if (evidence.complete) {
+    const captured = captureConsistentState(projection);
+    return { data: captured.data, completeness: captured.completeness };
+  }
+  if (!allowPartial) {
+    throw new Error('Cannot build a complete backup: projection completeness is unproven.');
+  }
+  const expectedKinds = Array.isArray(projection?.expectedKinds) ? projection.expectedKinds : [];
+  const data = Object.fromEntries(expectedKinds.map(kind => [
+    kind,
+    structuredClone(projection?.data?.[kind] || {}),
+  ]));
+  return { data, completeness: evidence };
+}
+
+function normalizeCompleteness(evidence, projectionData, label) {
+  return {
+    complete: label === 'complete',
+    label,
+    source: evidence?.source || 'unknown',
+    completeKinds: structuredClone(evidence?.completeKinds || []),
+    missingKinds: structuredClone(evidence?.missingKinds || []),
+    pendingKinds: structuredClone(evidence?.pendingKinds || []),
+    errorKinds: structuredClone(evidence?.errorKinds || []),
+    projectionHash: sha256Utf8(canonicalJson(projectionData)),
+  };
+}
+
+function hasUnconfirmedRecovery(recovery, evidence) {
+  return recovery?.pendingUnconfirmed === true ||
+    (Array.isArray(recovery?.drafts) && recovery.drafts.length > 0) ||
+    (Array.isArray(recovery?.pendingOperations) && recovery.pendingOperations.length > 0) ||
+    (Array.isArray(evidence?.pendingKinds) && evidence.pendingKinds.length > 0);
+}
+
+function recoveryEnvelope(recovery, pendingUnconfirmed) {
+  if (!pendingUnconfirmed || !isObject(recovery)) return undefined;
+  const source = recovery.recoveryEnvelope || recovery.envelope ||
+    (Array.isArray(recovery.drafts) || Array.isArray(recovery.pendingOperations)
+      ? { drafts: recovery.drafts || [], pendingOperations: recovery.pendingOperations || [] }
+      : null);
+  if (!isObject(source)) return undefined;
+  return sanitize(structuredClone(source));
+}
+
+/** Build a detached V12 JSON backup whose completeness is bound to a T04 projection snapshot. */
+export async function buildBackupEnvelope({ projection, recovery, scope, allowPartial = false } = {}) {
+  if (!isObject(scope)) throw new TypeError('Backup requires an explicit scope.');
+  let evidence;
+  try {
+    evidence = getCompleteness(projection);
+  } catch {
+    evidence = { complete: false, source: 'unknown', completeKinds: [], missingKinds: [],
+      pendingKinds: [], errorKinds: [] };
+  }
+  const captured = projectionSnapshot(projection, evidence, allowPartial);
+  const state = readRecoveryState(recovery);
+  if (!state) throw new TypeError('A legacy JSON recovery state is required for export.');
+  const data = sanitize(createExportableState(structuredClone(state)));
+  const validation = validateBackupPayload(data);
+  if (!validation.ok) throw new TypeError('Recovery state is not a valid legacy JSON backup.');
+
+  const label = evidence.complete ? 'complete' : 'partial';
+  const pendingUnconfirmed = hasUnconfirmedRecovery(recovery, evidence);
+  const envelope = {
+    format: FORMAT,
+    envelopeVersion: ENVELOPE_VERSION,
+    schemaVersion: validation.schemaVersion,
+    backupId: createBackupId(),
+    createdAt: new Date().toISOString(),
+    scope: sanitize(structuredClone(scope)),
+    completeness: normalizeCompleteness(captured.completeness, captured.data, label),
+    pendingUnconfirmed,
+    data,
+    hashAlgorithm: HASH_ALGORITHM,
+  };
+  if (label === 'partial') envelope.partialLabel = PARTIAL_LABEL;
+  const recoveryData = recoveryEnvelope(recovery, pendingUnconfirmed);
+  if (recoveryData) envelope.recovery = recoveryData;
+  envelope.contentHash = sha256Utf8(canonicalJson(hashable(envelope)));
+  return freezeDeep(envelope);
+}
+
+function validateLegacy(payload) {
+  const result = validateBackupPayload(payload);
+  return {
+    ok: result.ok,
+    ...(result.ok ? {} : { reason: 'invalid-legacy-json' }),
+    completeness: { complete: result.ok, label: 'legacy', source: 'legacy-json' },
+  };
+}
+
+/** Validate envelope integrity or the existing schema 12 JSON format. */
+export function validateBackupEnvelope(envelope) {
+  if (!isObject(envelope)) {
+    return { ok: false, reason: 'invalid-envelope', completeness: { complete: false, label: 'invalid' } };
+  }
+  if (envelope.format !== FORMAT) return validateLegacy(envelope);
+  const completeness = isObject(envelope.completeness) ? envelope.completeness : {};
+  if (envelope.envelopeVersion !== ENVELOPE_VERSION ||
+    !Number.isInteger(envelope.schemaVersion) ||
+    typeof envelope.backupId !== 'string' || !envelope.backupId ||
+    !Number.isFinite(Date.parse(envelope.createdAt)) ||
+    !isObject(envelope.scope) || !isObject(envelope.data) ||
+    envelope.data.schemaVersion !== envelope.schemaVersion ||
+    typeof envelope.contentHash !== 'string' ||
+    envelope.hashAlgorithm !== HASH_ALGORITHM ||
+    typeof envelope.pendingUnconfirmed !== 'boolean' ||
+    typeof completeness.complete !== 'boolean' ||
+    (completeness.label !== 'complete' && completeness.label !== 'partial') ||
+    (completeness.label === 'partial' &&
+      (completeness.complete || typeof envelope.partialLabel !== 'string' || !envelope.partialLabel))) {
+    return { ok: false, reason: 'invalid-envelope', completeness };
+  }
+  const payloadValidation = validateBackupPayload(envelope.data);
+  if (!payloadValidation.ok) return { ok: false, reason: 'invalid-data', completeness };
+  try {
+    const expected = sha256Utf8(canonicalJson(hashable(envelope)));
+    if (expected !== envelope.contentHash) {
+      return { ok: false, reason: 'content-hash-mismatch', completeness };
+    }
+  } catch {
+    return { ok: false, reason: 'invalid-content', completeness };
+  }
+  return { ok: true, completeness };
+}
+
+/** Read-only impact preview for a verified envelope or legacy JSON backup. */
+export function previewRestore(envelope, current = {}) {
+  const validation = validateBackupEnvelope(envelope);
+  if (!validation.ok) {
+    return { changes: null, conflicts: [{ reason: validation.reason }], complete: false };
+  }
+  const incoming = envelope.format === FORMAT ? envelope.data : envelope;
+  const changes = previewRestoreImpact(current, incoming);
+  const conflicts = [];
+  for (const [collection, counts] of Object.entries(changes.collections)) {
+    if (counts.changed > 0) conflicts.push({ reason: 'existing-record-changed', collection, count: counts.changed });
+  }
+  if (envelope.format === FORMAT && envelope.pendingUnconfirmed) {
+    conflicts.push({ reason: 'pending-unconfirmed' });
+  }
+  if (validation.completeness.label === 'partial') conflicts.push({ reason: 'partial-backup' });
+  return {
+    changes,
+    conflicts,
+    complete: validation.completeness.complete === true,
+  };
+}

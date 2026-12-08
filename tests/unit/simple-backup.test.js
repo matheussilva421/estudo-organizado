@@ -1,0 +1,171 @@
+import { describe, expect, it } from 'vitest';
+import { createExportableState } from '../../src/js/store/export-state.js';
+import { applyDelta, createProjection } from '../../src/js/sync/simple/projection.js';
+import {
+  buildBackupEnvelope,
+  previewRestore,
+  validateBackupEnvelope,
+} from '../../src/js/sync/simple/backup.js';
+import { createBaseState, createEvento } from '../helpers/state-builders.js';
+
+const EXPECTED_KINDS = [
+  'editais', 'disciplinas', 'eventos', 'habitos', 'retaFinalBlocos', 'meta', 'tombstones',
+];
+const scope = { uid: 'synthetic-user', generation: 'synthetic-generation' };
+
+function completeProjection({ pending = false } = {}) {
+  let projection = createProjection({ scope, expectedKinds: EXPECTED_KINDS });
+  for (const kind of EXPECTED_KINDS) {
+    projection = applyDelta(projection, {
+      uid: scope.uid,
+      generation: scope.generation,
+      kind,
+      changes: [],
+      metadata: { fromCache: false, hasPendingWrites: pending },
+    }).projection;
+  }
+  return projection;
+}
+
+function deepFreeze(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    Object.values(value).forEach(deepFreeze);
+  }
+  return value;
+}
+
+describe('simple backup envelope', () => {
+  it('incomplete_cache_refuses_full_backup', async () => {
+    const projection = createProjection({ scope, expectedKinds: EXPECTED_KINDS });
+    const state = createBaseState({ schemaVersion: 12 });
+    const validBackup = await buildBackupEnvelope({
+      projection: completeProjection(), recovery: state, scope,
+    });
+    const validBackupBefore = structuredClone(validBackup);
+
+    await expect(buildBackupEnvelope({ projection, recovery: state, scope }))
+      .rejects.toThrow(/complete|completude/i);
+
+    const partial = await buildBackupEnvelope({
+      projection, recovery: state, scope, allowPartial: true,
+    });
+    expect(partial.completeness).toMatchObject({ complete: false, label: 'partial' });
+    expect(partial.partialLabel).toMatch(/PARCIAL/i);
+    expect(validateBackupEnvelope(partial).ok).toBe(true);
+    expect(validBackup).toEqual(validBackupBefore);
+  });
+
+  it('complete_pending_snapshot_labeled_unconfirmed', async () => {
+    const projection = completeProjection();
+    const state = createBaseState({ schemaVersion: 12 });
+    const envelope = await buildBackupEnvelope({
+      projection,
+      recovery: { state, pendingUnconfirmed: true, drafts: [{ intentId: 'pending-1' }] },
+      scope,
+    });
+
+    expect(envelope.completeness).toMatchObject({ complete: true, label: 'complete' });
+    expect(envelope.pendingUnconfirmed).toBe(true);
+    expect(envelope.recovery.drafts).toHaveLength(1);
+  });
+
+  it('hash_roundtrip_semantic_equality', async () => {
+    const envelope = await buildBackupEnvelope({
+      projection: completeProjection(),
+      recovery: createBaseState({ schemaVersion: 12 }),
+      scope,
+    });
+    const reordered = Object.fromEntries(Object.entries(envelope).reverse());
+
+    expect(validateBackupEnvelope(reordered)).toMatchObject({ ok: true, completeness: { complete: true } });
+  });
+
+  it('old_json_import_preserves_ids', async () => {
+    const legacy = createBaseState({
+      schemaVersion: 12,
+      editais: [{ id: 'legacy-edital', disciplinas: [{
+        id: 'legacy-disciplina', aulas: [{ id: 'legacy-aula' }], assuntos: [],
+      }] }],
+      eventos: [createEvento({ id: 'legacy-evento', aulaId: 'legacy-aula' })],
+    });
+    const envelope = await buildBackupEnvelope({
+      projection: completeProjection(), recovery: legacy, scope,
+    });
+    const preview = previewRestore(envelope, createBaseState({ schemaVersion: 12 }));
+
+    expect(envelope.data.editais[0].id).toBe('legacy-edital');
+    expect(envelope.data.editais[0].disciplinas[0].aulas[0].id).toBe('legacy-aula');
+    expect(envelope.data.eventos[0].id).toBe('legacy-evento');
+    expect(preview.complete).toBe(true);
+  });
+
+  it('corrupt_hash_rejected', async () => {
+    const envelope = await buildBackupEnvelope({
+      projection: completeProjection(),
+      recovery: createBaseState({ schemaVersion: 12 }),
+      scope,
+    });
+    const corrupt = structuredClone(envelope);
+    corrupt.data.eventos.push(createEvento({ id: 'tampered-event' }));
+
+    expect(validateBackupEnvelope(corrupt)).toMatchObject({ ok: false, reason: 'content-hash-mismatch' });
+  });
+
+  it('no_credentials_in_export', async () => {
+    const state = createBaseState({ schemaVersion: 12 });
+    state.config.cfTokenDraft = 'SYNTHETIC_SECRET';
+    state.config.firestoreSync = { enabled: true, accessToken: 'SYNTHETIC_ACCESS' };
+    state.config.extension = { clientSecret: 'SYNTHETIC_CLIENT_SECRET' };
+    state.driveFileId = 'SYNTHETIC_DRIVE_ID';
+    state.cache = { lastSnapshot: { value: 'SYNTHETIC_CACHE' } };
+    const envelope = await buildBackupEnvelope({
+      projection: completeProjection(), recovery: state, scope,
+    });
+
+    const legacyExport = createExportableState(state);
+    expect(envelope.data).toMatchObject({
+      schemaVersion: legacyExport.schemaVersion,
+      editais: legacyExport.editais,
+      eventos: legacyExport.eventos,
+    });
+    expect(envelope.data.config).not.toHaveProperty('cfTokenDraft');
+    expect(envelope.data.config).not.toHaveProperty('firestoreSync');
+    expect(envelope.data.config.extension).toEqual({});
+    expect(envelope.data).not.toHaveProperty('cache');
+    expect(JSON.stringify(envelope)).not.toMatch(/SYNTHETIC_SECRET|SYNTHETIC_ACCESS|SYNTHETIC_CLIENT_SECRET|SYNTHETIC_DRIVE_ID|SYNTHETIC_CACHE/);
+  });
+
+  it('restore_preview_no_mutation', async () => {
+    const incoming = createBaseState({
+      schemaVersion: 12, eventos: [createEvento({ id: 'incoming' })],
+    });
+    const envelope = deepFreeze(await buildBackupEnvelope({
+      projection: completeProjection(),
+      recovery: incoming,
+      scope,
+    }));
+    const current = deepFreeze(createBaseState({
+      schemaVersion: 12, eventos: [createEvento({ id: 'current' })],
+    }));
+    const beforeEnvelope = structuredClone(envelope);
+    const beforeCurrent = structuredClone(current);
+
+    const preview = previewRestore(envelope, current);
+
+    expect(preview.complete).toBe(true);
+    expect(preview.changes.collections.eventos).toMatchObject({ added: 1, removed: 1 });
+    expect(envelope).toEqual(beforeEnvelope);
+    expect(current).toEqual(beforeCurrent);
+  });
+
+  it('drive_is_not_automatic_writer', async () => {
+    const source = await import('node:fs/promises');
+    const text = await source.readFile('src/js/drive-sync.js', 'utf8');
+    const callbackStart = text.indexOf('callback: (resp) => {');
+    const callbackEnd = text.indexOf('\n      },', callbackStart);
+
+    expect(callbackStart).toBeGreaterThanOrEqual(0);
+    expect(text.slice(callbackStart, callbackEnd)).not.toMatch(/syncWithDrive/);
+  });
+});

@@ -59,8 +59,7 @@ export async function initGoogleAPIs() {
           );
           return;
         }
-        showToast('Conectado ao Drive! Sincronizando...', 'info');
-        syncWithDrive();
+        showToast('Conectado ao Drive. Envie o backup manualmente quando desejar.', 'info');
       },
     });
     gisInited = true;
@@ -90,7 +89,7 @@ export function updateDriveUI(status, label) {
       area.innerHTML = `
         <div class="drive-connected-message">
           <strong>✅ Conectado ao Google Drive</strong><br>
-          Seus dados estão sendo salvos automaticamente na nuvem.
+          Use “Sincronizar Agora” para enviar um backup manual ao Drive.
         </div>
         <button class="btn btn-ghost btn-sm drive-disconnect-btn" data-action="disconnect-drive">Desconectar</button>
       `;
