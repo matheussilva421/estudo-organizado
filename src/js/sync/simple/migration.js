@@ -58,14 +58,29 @@ function tombstonedBlockIds(records) {
 }
 
 function legacyBlockIds(state) {
-  const entries = Array.isArray(state?.syncTombstones) ? state.syncTombstones :
-    state?.config?.entityTombstones && Array.isArray(state.config.entityTombstones)
-      ? state.config.entityTombstones : [];
-  return entries.map(item => {
-    const collection = item?.collection || item?.entityType || item?.type || item?.col;
-    const id = item?.id ?? item?.entityId ?? item?.key;
-    return collection === 'retaFinalBlocos' ? String(id) : null;
-  }).filter(Boolean);
+  const sources = [state?.syncTombstones, state?.config?.entityTombstones];
+  const ids = [];
+  for (const entries of sources) {
+    if (Array.isArray(entries)) {
+      for (const item of entries) {
+        const collection = item?.collection || item?.entityType || item?.type || item?.col;
+        const id = item?.id ?? item?.entityId ?? item?.key;
+        if (collection === 'retaFinalBlocos' && id !== undefined) ids.push(String(id));
+      }
+    } else if (isObject(entries)) {
+      for (const [key, value] of Object.entries(entries)) {
+        if (value === null || value === undefined) continue;
+        if (isObject(value)) {
+          const collection = value.collection || value.entityType || value.type || value.col;
+          const id = value.id ?? value.entityId ?? value.key;
+          if (collection === 'retaFinalBlocos' && id !== undefined) ids.push(String(id));
+        } else if (key.startsWith('retaFinalBlocos:')) {
+          ids.push(key.slice('retaFinalBlocos:'.length));
+        }
+      }
+    }
+  }
+  return [...new Set(ids)];
 }
 
 function stateWithoutBlocks(state, ids) {
@@ -127,6 +142,7 @@ export function convertLegacy({ scope, localSnapshots, remoteRecords, receipts =
   }
   const unresolved = [];
   const mergedConflicts = clone(conflicts);
+  const rawSnapshots = clone(localSnapshots);
   const snapshotCount = states.length;
   const allSnapshots = snapshotCount > 1 ? clone(states) : undefined;
   if (states.length > 1) {
@@ -179,7 +195,7 @@ export function convertLegacy({ scope, localSnapshots, remoteRecords, receipts =
         ? 'confirmed' : 'unresolved'])),
     conflicts: mergedConflicts,
     unresolved,
-    recovery: { receipts: clone(receipts), conflicts: mergedConflicts, snapshots: allSnapshots },
+    recovery: { receipts: clone(receipts), conflicts: mergedConflicts, snapshots: rawSnapshots || allSnapshots },
   };
 }
 
@@ -212,6 +228,8 @@ export function planRollback({ source, target, postCutoverChanges = [] } = {}) {
     };
   }
   if (!source.manifestHash || !target.manifestHash ||
+    target.sourceManifestHash !== source.manifestHash ||
+    target.semanticEquivalence?.targetHash !== target.manifestHash ||
     target.semanticEquivalence?.ok !== true ||
     !Array.isArray(target.semanticEquivalence.differences) ||
     target.semanticEquivalence.differences.length > 0) {

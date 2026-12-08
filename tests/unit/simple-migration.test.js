@@ -85,6 +85,17 @@ describe('simple migration', () => {
     expect(result.manifest.complete).toBe(false);
   });
 
+  it('map_entity_tombstones_prevent_block_resurrection', () => {
+    const state = stateWithRecords();
+    state.planejamento = { ...state.planejamento, ativo: true, tipo: 'reta_final',
+      retaFinal: { dataFinal: '2026-12-31', blocos: [{ id: 'map-block', discId: 'x', minutos: 20, data: '2026-12-08' }] } };
+    state.syncTombstones = [];
+    state.config.entityTombstones = { 'retaFinalBlocos:map-block': 'delete' };
+    const result = convertLegacy(input(state));
+    expect(result.records.retaFinalBlocos.some(record => record.entityId === 'map-block')).toBe(false);
+    expect(result.manifest.deletedIds).toContain('retaFinalBlocos:map-block');
+  });
+
   it('published_plan_batches_reconstituted', () => {
     const state = stateWithRecords();
     state.planejamento = {
@@ -125,9 +136,11 @@ describe('simple migration', () => {
   });
 
   it('reverse_conversion_preserves_post_cutover_changes', () => {
-    expect(planRollback({ source: { manifestHash: 'a' }, target: { manifestHash: 'b', semanticEquivalence: { ok: true, differences: [] } }, postCutoverChanges: [{ id: 'post' }] }).mode)
+    const rollbackTarget = { manifestHash: 'b', sourceManifestHash: 'a',
+      semanticEquivalence: { ok: true, differences: [], targetHash: 'b' } };
+    expect(planRollback({ source: { manifestHash: 'a' }, target: rollbackTarget, postCutoverChanges: [{ id: 'post' }] }).mode)
       .toBe('forward-recovery');
-    expect(planRollback({ source: { manifestHash: 'a' }, target: { manifestHash: 'b', semanticEquivalence: { ok: true, differences: [] } }, postCutoverChanges: [] }).mode)
+    expect(planRollback({ source: { manifestHash: 'a' }, target: rollbackTarget, postCutoverChanges: [] }).mode)
       .toBe('reverse-conversion');
   });
 
