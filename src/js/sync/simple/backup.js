@@ -27,8 +27,10 @@ export function registerSimpleBackupAdapter(adapter) {
     return () => {};
   }
   if (!isObject(adapter) || typeof adapter.readSnapshot !== 'function' ||
-    typeof adapter.createPreRestoreBackup !== 'function' || typeof adapter.restore !== 'function') {
-    throw new TypeError('Simple backup adapter requires readSnapshot, createPreRestoreBackup, and restore callbacks.');
+    typeof adapter.createPreRestoreBackup !== 'function' ||
+    typeof adapter.persistPreRestoreBackup !== 'function' ||
+    typeof adapter.getStateFingerprint !== 'function' || typeof adapter.restore !== 'function') {
+    throw new TypeError('Simple backup adapter requires readSnapshot, createPreRestoreBackup, persistPreRestoreBackup, getStateFingerprint, and restore callbacks.');
   }
   simpleBackupAdapter = adapter;
   return () => {
@@ -40,16 +42,31 @@ export function getSimpleBackupAdapter() {
   return simpleBackupAdapter;
 }
 
-export async function createVerifiedPreRestoreBackup(adapter = simpleBackupAdapter) {
-  if (typeof adapter?.createPreRestoreBackup !== 'function') {
+export async function createVerifiedPreRestoreBackup(adapter = simpleBackupAdapter, { expectedScope } = {}) {
+  if (typeof adapter?.createPreRestoreBackup !== 'function' ||
+    typeof adapter.persistPreRestoreBackup !== 'function' ||
+    typeof adapter.getStateFingerprint !== 'function') {
     throw new Error('A local pre-restore backup adapter is required.');
   }
-  const backup = await adapter.createPreRestoreBackup();
-  const validation = validateBackupEnvelope(backup);
+  const beforeFingerprint = await adapter.getStateFingerprint();
+  if (typeof beforeFingerprint !== 'string' || !beforeFingerprint) {
+    throw new Error('A valid state fingerprint is required for pre-restore backup.');
+  }
+  const created = await adapter.createPreRestoreBackup();
+  const backup = isBackupEnvelope(created) ? created : created?.envelope;
+  const validation = validateBackupEnvelope(backup, { expectedScope });
   if (!isBackupEnvelope(backup) || !validation.ok || validation.completeness?.complete !== true) {
     throw new Error('A verified complete pre-restore backup is required.');
   }
-  return backup;
+  const persisted = await adapter.persistPreRestoreBackup(backup);
+  if (persisted !== true && persisted?.persisted !== true) {
+    throw new Error('The pre-restore backup was not confirmed as persisted.');
+  }
+  const fingerprint = await adapter.getStateFingerprint();
+  if (typeof fingerprint !== 'string' || !fingerprint || fingerprint !== beforeFingerprint) {
+    throw new Error('State changed while creating the pre-restore backup.');
+  }
+  return { envelope: backup, persisted: true, fingerprint };
 }
 
 export async function buildInstalledBackupEnvelope({ allowPartial = false } = {}) {
@@ -233,7 +250,7 @@ function validateLegacy(payload) {
 }
 
 /** Validate envelope integrity or the existing schema 12 JSON format. */
-export function validateBackupEnvelope(envelope) {
+export function validateBackupEnvelope(envelope, { expectedScope } = {}) {
   if (!isObject(envelope)) {
     return { ok: false, reason: 'invalid-envelope', completeness: { complete: false, label: 'invalid' } };
   }
@@ -243,7 +260,9 @@ export function validateBackupEnvelope(envelope) {
     !Number.isInteger(envelope.schemaVersion) ||
     typeof envelope.backupId !== 'string' || !envelope.backupId ||
     !Number.isFinite(Date.parse(envelope.createdAt)) ||
-    !isObject(envelope.scope) || !isObject(envelope.data) ||
+    !isObject(envelope.scope) || typeof envelope.scope.uid !== 'string' || !envelope.scope.uid ||
+    typeof envelope.scope.generation !== 'string' || !envelope.scope.generation ||
+    !isObject(envelope.data) ||
     envelope.data.schemaVersion !== envelope.schemaVersion ||
     typeof envelope.contentHash !== 'string' ||
     envelope.hashAlgorithm !== HASH_ALGORITHM ||
@@ -253,6 +272,11 @@ export function validateBackupEnvelope(envelope) {
     (completeness.label === 'partial' &&
       (completeness.complete || typeof envelope.partialLabel !== 'string' || !envelope.partialLabel))) {
     return { ok: false, reason: 'invalid-envelope', completeness };
+  }
+  if (expectedScope && (typeof expectedScope.uid !== 'string' || !expectedScope.uid ||
+    typeof expectedScope.generation !== 'string' || !expectedScope.generation ||
+    envelope.scope.uid !== expectedScope.uid || envelope.scope.generation !== expectedScope.generation)) {
+    return { ok: false, reason: 'scope-mismatch', completeness };
   }
   const payloadValidation = validateBackupPayload(envelope.data);
   if (!payloadValidation.ok) return { ok: false, reason: 'invalid-data', completeness };

@@ -18,6 +18,7 @@
 - Controlador confirmou **11/11** em `simple-backup` e **36/36** em `config-view` para esta rodada de correção.
 - Execução local focada dos seis arquivos `simple-backup`, `backup-restore`, `simple-projection`, `config-view`, `config-actions` e `drive-sync`: **PASS 116/116**.
 - Round 2 focado em `simple-backup` e `config-view`: **PASS 53/53** (14 + 39).
+- Round 3: `npm test -- --run tests/unit/simple-backup.test.js tests/unit/config-view.test.js`: **PASS 57/57** (16 + 41). Inclui scope obrigatório/mismatch, persistência confirmada, fingerprint estável e bloqueio de restore quando o estado ou conflitos mudam após a prévia.
 - `git diff --check`: **PASS** nesta rodada.
 - E2E `tests/e2e/simple-backup.spec.js`: **NOT_RUN**, scaffold marcado `test.skip`.
 - Suíte completa e E2E: **NOT_RUN**.
@@ -33,7 +34,8 @@
 
 - Espaço livre em C: abertura desta rodada ~433,5 GB; medição antes do commit ~433,0 GB (redução ~0,5 GB, abaixo do limiar de investigação de 5 GB). Sem artefato volumoso ou temporário criado intencionalmente; nada removido.
 - Dados existentes preservados; checkout principal não alterado.
-- Commit local da rodada 1: `f6cc18b7` (`fix(backup): bind snapshots and wire opt-in adapter`). Rodada 2: `60ac5d92` (`fix(backup): gate restore on conflicts and local recovery`); sem push/deploy.
+- Commit local da rodada 1: `f6cc18b7` (`fix(backup): bind snapshots and wire opt-in adapter`). Rodada 2: `92c4fefb` (`fix(backup): gate restore on conflicts and local recovery`); sem push/deploy.
+- Round 3 exige `persistPreRestoreBackup` e `getStateFingerprint` no adapter; o restore só prossegue após persistência confirmada e nova validação de scope, fingerprint e conflitos. Commit local após validação focada; sem push/deploy.
 - Hook local fez bump automático `10.39 → 10.40`, incluindo `src/index.html`, `src/sw.js`, `src/js/sync/sync-diagnostic.js` e `tests/unit/css-architecture.test.js` no commit da rodada 2.
 - O hook local fez bump automático `10.38 → 10.39`, incluindo `src/index.html`, `src/sw.js`, `src/js/sync/sync-diagnostic.js` e `tests/unit/css-architecture.test.js` no commit.
 - Próximo passo: instalar o adapter apenas a partir de contexto simples elegível e executar E2E isolado quando Chromium estiver disponível.

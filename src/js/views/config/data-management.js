@@ -40,6 +40,18 @@ import {
 } from '../../sync/simple/backup.js?v=8.37';
 import { renderRestoreImpactSummary } from './backup-settings.js?v=8.37';
 
+function snapshotRecoveryState(snapshot) {
+  const recovery = snapshot?.recovery;
+  if (recovery?.state && typeof recovery.state === 'object') return recovery.state;
+  if (recovery?.data && typeof recovery.data === 'object') return recovery.data;
+  return recovery && typeof recovery === 'object' ? recovery : state;
+}
+
+function isBackupScope(scope) {
+  return typeof scope?.uid === 'string' && scope.uid.length > 0 &&
+    typeof scope?.generation === 'string' && scope.generation.length > 0;
+}
+
 export function archiveOldEvents(days = 90) {
   const cutoffStr = cutoffDateStr(days);
   const toArchive = state.eventos.filter(
@@ -208,12 +220,32 @@ export function importData() {
 
 export async function previewVerifiedBackupRestore(envelope, file = { name: 'backup verificado' }) {
   const adapter = getSimpleBackupAdapter();
-  const validation = validateBackupEnvelope(envelope);
-  if (!validation.ok || !adapter) {
+  if (!adapter) {
     showToast('Backup verificado inválido ou sem adapter simples instalado.', 'error');
     return false;
   }
-  const preview = previewVerifiedRestore(envelope, state);
+  let previewSnapshot;
+  let previewFingerprint;
+  try {
+    const before = await adapter.getStateFingerprint();
+    previewSnapshot = await adapter.readSnapshot();
+    previewFingerprint = await adapter.getStateFingerprint();
+    if (typeof before !== 'string' || !before || before !== previewFingerprint) throw new Error('State changed during preview capture.');
+  } catch {
+    showToast('Não foi possível confirmar o estado atual para a prévia do backup.', 'error');
+    return false;
+  }
+  const previewScope = previewSnapshot?.scope || adapter.scope;
+  if (!isBackupScope(previewScope)) {
+    showToast('O adapter de backup não forneceu o escopo atual da conta.', 'error');
+    return false;
+  }
+  const validation = validateBackupEnvelope(envelope, { expectedScope: previewScope });
+  if (!validation.ok) {
+    showToast('Backup verificado inválido ou incompatível com o escopo atual.', 'error');
+    return false;
+  }
+  const preview = previewVerifiedRestore(envelope, snapshotRecoveryState(previewSnapshot));
   const blockingReasons = preview.blockingReasons || preview.conflicts?.map(conflict => conflict.reason) || [];
   return openRestorePreviewModal(envelope.data, {
     sourceLabel: file.name || 'backup verificado',
@@ -222,19 +254,34 @@ export async function previewVerifiedBackupRestore(envelope, file = { name: 'bac
     verification: preview,
     canConfirm: preview.complete && blockingReasons.length === 0,
     onConfirm: async () => {
-      const latestPreview = previewVerifiedRestore(envelope, state);
+      const latestPreview = previewVerifiedRestore(envelope, snapshotRecoveryState(previewSnapshot));
       const latestBlocking = latestPreview.blockingReasons || latestPreview.conflicts?.map(conflict => conflict.reason) || [];
       if (!latestPreview.complete || latestBlocking.length > 0) {
         showToast('Resolva os conflitos do backup e revise novamente antes de restaurar.', 'error');
         return false;
       }
       try {
-        await createVerifiedPreRestoreBackup(adapter);
+        const preRestore = await createVerifiedPreRestoreBackup(adapter, { expectedScope: previewScope });
+        const currentSnapshot = await adapter.readSnapshot();
+        const currentFingerprint = await adapter.getStateFingerprint();
+        const currentScope = currentSnapshot?.scope || adapter.scope || previewScope;
+        if (!isBackupScope(currentScope)) {
+          showToast('O escopo atual não pôde ser confirmado antes da restauração.', 'error');
+          return false;
+        }
+        const currentValidation = validateBackupEnvelope(envelope, { expectedScope: currentScope });
+        const latestPreview = previewVerifiedRestore(envelope, snapshotRecoveryState(currentSnapshot));
+        const latestBlocking = latestPreview.blockingReasons || latestPreview.conflicts?.map(conflict => conflict.reason) || [];
+        if (!currentValidation.ok || currentFingerprint !== previewFingerprint ||
+          currentFingerprint !== preRestore.fingerprint || !latestPreview.complete || latestBlocking.length > 0) {
+          showToast('O estado ou os conflitos mudaram após a prévia; revise o backup novamente antes de restaurar.', 'error');
+          return false;
+        }
+        return adapter.restore(envelope);
       } catch {
         showToast('Não foi possível criar um backup local verificável; a restauração foi cancelada.', 'error');
         return false;
       }
-      return adapter.restore(envelope);
     },
   });
 }

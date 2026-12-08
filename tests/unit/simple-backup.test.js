@@ -12,6 +12,7 @@ import {
   validateBackupEnvelope,
 } from '../../src/js/sync/simple/backup.js';
 import { createBaseState, createEvento } from '../helpers/state-builders.js';
+import { sha256Utf8 } from '../../src/js/sync/v1-next/sha256.js';
 
 const EXPECTED_KINDS = [
   'editais', 'disciplinas', 'eventos', 'habitos', 'retaFinalBlocos', 'meta', 'tombstones',
@@ -39,6 +40,18 @@ function deepFreeze(value) {
     Object.values(value).forEach(deepFreeze);
   }
   return value;
+}
+
+function canonicalJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  return `{${Object.keys(value).sort().map(key =>
+    `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
+}
+
+function rehashEnvelope(envelope) {
+  const { contentHash: _contentHash, ...payload } = envelope;
+  return { ...payload, contentHash: sha256Utf8(canonicalJson(payload)) };
 }
 
 describe('simple backup envelope', () => {
@@ -118,6 +131,22 @@ describe('simple backup envelope', () => {
     corrupt.data.eventos.push(createEvento({ id: 'tampered-event' }));
 
     expect(validateBackupEnvelope(corrupt)).toMatchObject({ ok: false, reason: 'content-hash-mismatch' });
+  });
+
+  it('validate_backup_requires_nonempty_scope_and_expected_scope', async () => {
+    const state = createBaseState({ schemaVersion: 12 });
+    const valid = await buildBackupEnvelope({
+      projection: completeProjection({ state }), recovery: state, scope,
+    });
+    const emptyUid = rehashEnvelope({ ...structuredClone(valid), scope: { ...scope, uid: '' } });
+    const emptyGeneration = rehashEnvelope({ ...structuredClone(valid), scope: { ...scope, generation: '' } });
+
+    expect(validateBackupEnvelope(emptyUid)).toMatchObject({ ok: false, reason: 'invalid-envelope' });
+    expect(validateBackupEnvelope(emptyGeneration)).toMatchObject({ ok: false, reason: 'invalid-envelope' });
+    expect(validateBackupEnvelope(valid, { expectedScope: { ...scope, uid: 'another-user' } }))
+      .toMatchObject({ ok: false, reason: 'scope-mismatch' });
+    expect(validateBackupEnvelope(valid, { expectedScope: { ...scope, generation: 'another-generation' } }))
+      .toMatchObject({ ok: false, reason: 'scope-mismatch' });
   });
 
   it('no_credentials_in_export', async () => {
@@ -223,6 +252,8 @@ describe('simple backup envelope', () => {
       createPreRestoreBackup: vi.fn(async () => buildBackupEnvelope({
         projection: completeProjection({ state }), recovery: state, scope,
       })),
+      persistPreRestoreBackup: vi.fn(async () => true),
+      getStateFingerprint: vi.fn(async () => 'synthetic-fingerprint'),
       restore: vi.fn(),
     };
     const uninstall = registerSimpleBackupAdapter(adapter);
@@ -245,12 +276,15 @@ describe('simple backup envelope', () => {
       createPreRestoreBackup: vi.fn(async () => buildBackupEnvelope({
         projection: completeProjection({ state }), recovery: state, scope,
       })),
+      persistPreRestoreBackup: vi.fn(async () => true),
+      getStateFingerprint: vi.fn(async () => 'synthetic-fingerprint'),
       restore: vi.fn(),
     };
     const uninstall = registerSimpleBackupAdapter(adapter);
     try {
       const backup = await createVerifiedPreRestoreBackup();
-      expect(validateBackupEnvelope(backup)).toMatchObject({ ok: true, completeness: { complete: true } });
+      expect(validateBackupEnvelope(backup.envelope)).toMatchObject({ ok: true, completeness: { complete: true } });
+      expect(backup).toMatchObject({ persisted: true, fingerprint: 'synthetic-fingerprint' });
     } finally {
       uninstall();
     }
@@ -259,14 +293,41 @@ describe('simple backup envelope', () => {
   it('pre_restore_backup_rejects_null_or_invalid_copy', async () => {
     const adapter = {
       readSnapshot: vi.fn(),
-      createPreRestoreBackup: vi.fn(async () => null),
+      createPreRestoreBackup: vi.fn(async () => ({ envelope: null, persisted: false })),
+      persistPreRestoreBackup: vi.fn(async () => true),
+      getStateFingerprint: vi.fn(async () => 'synthetic-fingerprint'),
       restore: vi.fn(),
     };
     const uninstall = registerSimpleBackupAdapter(adapter);
     try {
       await expect(createVerifiedPreRestoreBackup()).rejects.toThrow(/pre-restore backup/i);
-      adapter.createPreRestoreBackup.mockResolvedValue({ schemaVersion: 12, eventos: [] });
+      adapter.createPreRestoreBackup.mockResolvedValue({
+        envelope: { schemaVersion: 12, eventos: [] }, persisted: true,
+      });
       await expect(createVerifiedPreRestoreBackup()).rejects.toThrow(/pre-restore backup/i);
+    } finally {
+      uninstall();
+    }
+  });
+
+  it('pre_restore_backup_requires_persistence_confirmation_and_stable_fingerprint', async () => {
+    const state = createBaseState({ schemaVersion: 12 });
+    const adapter = {
+      readSnapshot: vi.fn(() => ({ scope })),
+      createPreRestoreBackup: vi.fn(async () => buildBackupEnvelope({
+        projection: completeProjection({ state }), recovery: state, scope,
+      })),
+      persistPreRestoreBackup: vi.fn(async () => false),
+      getStateFingerprint: vi.fn(async () => 'synthetic-fingerprint'),
+      restore: vi.fn(),
+    };
+    const uninstall = registerSimpleBackupAdapter(adapter);
+    try {
+      await expect(createVerifiedPreRestoreBackup()).rejects.toThrow(/persisted/i);
+      expect(adapter.persistPreRestoreBackup).toHaveBeenCalledOnce();
+      adapter.persistPreRestoreBackup.mockResolvedValue(true);
+      adapter.getStateFingerprint.mockResolvedValueOnce('before').mockResolvedValueOnce('after');
+      await expect(createVerifiedPreRestoreBackup()).rejects.toThrow(/state changed/i);
     } finally {
       uninstall();
     }

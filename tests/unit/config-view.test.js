@@ -96,6 +96,8 @@ describe('views/config-view.js', () => {
         scope: { uid: 'synthetic-user', generation: 'synthetic-generation' },
       })),
       createPreRestoreBackup: vi.fn(async () => ({ format: 'verified-envelope', backupId: 'pre-restore' })),
+      persistPreRestoreBackup: vi.fn(async () => true),
+      getStateFingerprint: vi.fn(async () => 'synthetic-fingerprint'),
       restore: vi.fn(),
     };
     installedSimpleAdapter = null;
@@ -105,7 +107,11 @@ describe('views/config-view.js', () => {
         const snapshot = await installedSimpleAdapter.readSnapshot();
         return simpleBackup.buildBackupEnvelope(snapshot);
       }),
-      createVerifiedPreRestoreBackup: vi.fn(async () => simpleAdapter.createPreRestoreBackup()),
+      createVerifiedPreRestoreBackup: vi.fn(async () => ({
+        envelope: await simpleAdapter.createPreRestoreBackup(),
+        persisted: true,
+        fingerprint: await simpleAdapter.getStateFingerprint(),
+      })),
       getSimpleBackupAdapter: vi.fn(() => installedSimpleAdapter),
       isBackupEnvelope: vi.fn(value => value?.format === 'verified-envelope'),
       previewRestore: vi.fn(() => ({ changes: { totals: {} }, conflicts: [], complete: true })),
@@ -300,8 +306,12 @@ describe('views/config-view.js', () => {
       const file = { name: 'verified.json' };
       await configView.previewVerifiedBackupRestore({ format: 'verified-envelope' }, file);
 
-      expect(simpleBackup.validateBackupEnvelope).toHaveBeenCalledWith({ format: 'verified-envelope' });
-      expect(simpleBackup.previewRestore).toHaveBeenCalledWith({ format: 'verified-envelope' }, storeModule.state);
+      expect(simpleBackup.validateBackupEnvelope).toHaveBeenCalledWith(
+        { format: 'verified-envelope' }, { expectedScope: { uid: 'synthetic-user', generation: 'synthetic-generation' } },
+      );
+      expect(simpleBackup.previewRestore).toHaveBeenCalledWith(
+        { format: 'verified-envelope' }, { schemaVersion: 12, eventos: [], config: {} },
+      );
       expect(simpleAdapter.restore).not.toHaveBeenCalled();
       expect(appModule.openModal).toHaveBeenCalledWith('modal-prompt');
       document.getElementById('modal-prompt-save').click();
@@ -367,6 +377,46 @@ describe('views/config-view.js', () => {
       expect(simpleAdapter.restore).not.toHaveBeenCalled();
       await vi.waitFor(() => expect(appModule.showToast).toHaveBeenCalledWith(
         'Não foi possível criar um backup local verificável; a restauração foi cancelada.', 'error'));
+    });
+
+    it('aborts restore when state fingerprint changes after persisted pre-restore backup', async () => {
+      simpleAdapter.getStateFingerprint
+        .mockResolvedValueOnce('preview-fingerprint')
+        .mockResolvedValueOnce('preview-fingerprint')
+        .mockResolvedValueOnce('preview-fingerprint')
+        .mockResolvedValueOnce('changed-fingerprint');
+      document.body.innerHTML = `
+        <div id="modal-prompt"><span id="modal-prompt-title"></span>
+          <div id="modal-prompt-body"></div><button id="modal-prompt-save"></button></div>`;
+      configView.setSimpleBackupAdapter(simpleAdapter);
+      await configView.previewVerifiedBackupRestore({ format: 'verified-envelope' });
+      document.getElementById('modal-prompt-save').click();
+      await vi.waitFor(() => expect(simpleAdapter.getStateFingerprint).toHaveBeenCalledTimes(4));
+
+      expect(simpleAdapter.restore).not.toHaveBeenCalled();
+      expect(appModule.showToast).toHaveBeenCalledWith(
+        'O estado ou os conflitos mudaram após a prévia; revise o backup novamente antes de restaurar.', 'error');
+    });
+
+    it('aborts restore when conflicts appear after persisted pre-restore backup', async () => {
+      simpleBackup.previewRestore
+        .mockReturnValueOnce({ changes: { totals: {} }, conflicts: [], blockingReasons: [], complete: true })
+        .mockReturnValueOnce({ changes: { totals: {} }, conflicts: [], blockingReasons: [], complete: true })
+        .mockReturnValueOnce({
+          changes: { totals: {} },
+          conflicts: [{ reason: 'existing-record-changed' }],
+          blockingReasons: ['existing-record-changed'],
+          complete: true,
+        });
+      document.body.innerHTML = `
+        <div id="modal-prompt"><span id="modal-prompt-title"></span>
+          <div id="modal-prompt-body"></div><button id="modal-prompt-save"></button></div>`;
+      configView.setSimpleBackupAdapter(simpleAdapter);
+      await configView.previewVerifiedBackupRestore({ format: 'verified-envelope' });
+      document.getElementById('modal-prompt-save').click();
+      await vi.waitFor(() => expect(simpleBackup.previewRestore).toHaveBeenCalledTimes(3));
+
+      expect(simpleAdapter.restore).not.toHaveBeenCalled();
     });
   });
 
