@@ -625,6 +625,9 @@ export function saveStateToDB(
         window.__ESTUDO_LOCAL_COMMIT_ACTIVE__ = remaining > 0;
         if (window.EstudoApp) window.EstudoApp.localCommitInProgress = remaining > 0;
       }
+      if (typeof document !== 'undefined') {
+        document.dispatchEvent(new CustomEvent('app:localCommitSettled'));
+      }
     } catch {}
   };
   const localCommitStart = performance.now();
