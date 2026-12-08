@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 
 beforeEach(async () => {
   vi.resetModules();
@@ -91,5 +92,20 @@ describe('sw-register.js', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(errorSpy).not.toHaveBeenCalled();
     errorSpy.mockRestore();
+  });
+
+  it('does not schedule an automatic update promotion', async () => {
+    await import('../../src/js/sw-register.js?v=8.37');
+    const source = readFileSync('src/js/sw-register.js', 'utf8');
+    expect(source).not.toMatch(/setTimeout\s*\([^)]*promoteWaitingWorker/);
+    expect(source).not.toContain('5000');
+  });
+
+  it('checks update safety before accepting or reloading a controller change', async () => {
+    await import('../../src/js/sw-register.js?v=8.37');
+    const source = readFileSync('src/js/sw-register.js', 'utf8');
+    expect(source).toContain('canActivateUpdate');
+    expect(source).toContain('__ESTUDO_SW_UPDATE_STATE__');
+    expect(source).toMatch(/controllerchange[\s\S]*canActivateUpdate/);
   });
 });

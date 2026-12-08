@@ -1,4 +1,4 @@
-const APP_VERSION = '10.46';
+const APP_VERSION = '10.47';
 const CACHE_NAME = `estudo-organizado-v${APP_VERSION}`;
 
 const ASSET_PATHS = [
@@ -100,6 +100,7 @@ const ASSET_PATHS = [
   './js/registro-sessao/session-topics.js',
   './js/relevance.js',
   './js/sw-register.js',
+  './js/sw-update-policy.js',
   './js/store.js',
   './js/store/migrations.js',
   './js/store/indexeddb.js',
