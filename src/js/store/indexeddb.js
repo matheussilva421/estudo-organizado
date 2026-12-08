@@ -614,8 +614,22 @@ export function saveStateToDB(
     return Promise.reject(error);
   }
 
+  let commitReleased = false;
+  const releaseLocalCommit = () => {
+    if (commitReleased) return;
+    commitReleased = true;
+    try {
+      if (typeof window !== 'undefined') {
+        const remaining = Math.max(0, Number(window.__ESTUDO_LOCAL_COMMIT_COUNT__) - 1 || 0);
+        window.__ESTUDO_LOCAL_COMMIT_COUNT__ = remaining;
+        window.__ESTUDO_LOCAL_COMMIT_ACTIVE__ = remaining > 0;
+        if (window.EstudoApp) window.EstudoApp.localCommitInProgress = remaining > 0;
+      }
+    } catch {}
+  };
   try {
     if (typeof window !== 'undefined') {
+      window.__ESTUDO_LOCAL_COMMIT_COUNT__ = (Number(window.__ESTUDO_LOCAL_COMMIT_COUNT__) || 0) + 1;
       window.__ESTUDO_LOCAL_COMMIT_ACTIVE__ = true;
       if (window.EstudoApp) window.EstudoApp.localCommitInProgress = true;
     }
@@ -754,12 +768,7 @@ export function saveStateToDB(
     transaction.oncomplete = () => {
       if (settled) return;
       settled = true;
-      try {
-        if (typeof window !== 'undefined') {
-          window.__ESTUDO_LOCAL_COMMIT_ACTIVE__ = false;
-          if (window.EstudoApp) window.EstudoApp.localCommitInProgress = false;
-        }
-      } catch {}
+      releaseLocalCommit();
       if (v1Scope && stateSnapshot) {
         v1BaselineScope = v1Scope;
         v1BaselineState = structuredClone(stateSnapshot);
@@ -797,22 +806,12 @@ export function saveStateToDB(
     };
 
     transaction.onerror = () => {
-      try {
-        if (typeof window !== 'undefined') {
-          window.__ESTUDO_LOCAL_COMMIT_ACTIVE__ = false;
-          if (window.EstudoApp) window.EstudoApp.localCommitInProgress = false;
-        }
-      } catch {}
+      releaseLocalCommit();
       rejectOnce(transaction.error || new Error('Transaction failed'));
     };
 
     transaction.onabort = () => {
-      try {
-        if (typeof window !== 'undefined') {
-          window.__ESTUDO_LOCAL_COMMIT_ACTIVE__ = false;
-          if (window.EstudoApp) window.EstudoApp.localCommitInProgress = false;
-        }
-      } catch {}
+      releaseLocalCommit();
       rejectOnce(transaction.error || new Error('Transaction aborted'));
     };
 

@@ -35,6 +35,7 @@ if ('serviceWorker' in navigator) {
       // safe. An update must wait for the app to confirm completion.
       localCommitInProgress: app?.localCommitInProgress === true ||
         window.__ESTUDO_LOCAL_COMMIT_ACTIVE__ === true ||
+        Number(window.__ESTUDO_LOCAL_COMMIT_COUNT__) > 0 ||
         Boolean(app?.saveTimeout),
       importInProgress: app?.importInProgress === true,
       recoverySafe: app?.recoverySafe === true,
