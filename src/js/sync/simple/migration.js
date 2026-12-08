@@ -69,12 +69,16 @@ function legacyBlockIds(state) {
       }
     } else if (isObject(entries)) {
       for (const [key, value] of Object.entries(entries)) {
-        if (value === null || value === undefined) continue;
+        if (value === null || value === undefined) {
+          if (key.startsWith('retaFinalBlocos:')) ids.push(key.slice('retaFinalBlocos:'.length));
+          continue;
+        }
         if (isObject(value)) {
           const collection = value.collection || value.entityType || value.type || value.col;
           const id = value.id ?? value.entityId ?? value.key;
           if (collection === 'retaFinalBlocos' && id !== undefined) ids.push(String(id));
-          else if (key.startsWith('retaFinalBlocos:')) ids.push(key.slice('retaFinalBlocos:'.length));
+          else if ((collection === undefined || collection === null) &&
+            key.startsWith('retaFinalBlocos:')) ids.push(key.slice('retaFinalBlocos:'.length));
         } else if (key.startsWith('retaFinalBlocos:')) {
           ids.push(key.slice('retaFinalBlocos:'.length));
         }
@@ -228,7 +232,8 @@ export function planRollback({ source, target, postCutoverChanges = [] } = {}) {
       steps: ['freeze-writers', 'export-post-cutover-changes', 'forward-fix-or-reverse-convert'],
     };
   }
-  if (!isObject(source.state) || !isObject(target.state)) {
+  if (!isObject(source.state) || !isObject(target.state) ||
+    source.state.schemaVersion !== 12 || target.state.schemaVersion !== 12) {
     return { mode: 'blocked', reason: 'rollback-states-required', steps: [] };
   }
   const equivalence = auditBusinessEquivalence(source.state, target.state);
