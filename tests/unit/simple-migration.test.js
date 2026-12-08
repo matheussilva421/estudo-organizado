@@ -65,6 +65,24 @@ describe('simple migration', () => {
     const result = convertLegacy(input(state));
     expect(result.records.retaFinalBlocos).toEqual([]);
     expect(result.manifest.deletedIds).toContain('retaFinalBlocos:bloco-a');
+    expect(result.manifest.counts.byCollection.retaFinalBlocos).toBe(result.records.retaFinalBlocos.length);
+  });
+
+  it('legacy_col_tombstone_and_multiple_snapshots_are_handled', () => {
+    const first = stateWithRecords();
+    first.planejamento = { ...first.planejamento, ativo: true, tipo: 'reta_final',
+      retaFinal: { dataFinal: '2026-12-31', blocos: [{ id: 'legacy-block', discId: 'x', minutos: 20, data: '2026-12-08' }] } };
+    first.syncTombstones = [{ col: 'retaFinalBlocos', id: 'legacy-block' }];
+    const second = createBaseState({
+      schemaVersion: 12,
+      eventos: [createEvento({ id: 'second-snapshot-event' })],
+    });
+    const result = convertLegacy(input(first, {
+      localSnapshots: [{ state: first, complete: true }, { state: second, complete: false }],
+    }));
+    expect(result.records.retaFinalBlocos).toEqual([]);
+    expect(result.records.eventos.some(record => record.entityId === 'second-snapshot-event')).toBe(true);
+    expect(result.manifest.complete).toBe(false);
   });
 
   it('published_plan_batches_reconstituted', () => {
@@ -107,9 +125,9 @@ describe('simple migration', () => {
   });
 
   it('reverse_conversion_preserves_post_cutover_changes', () => {
-    expect(planRollback({ source: {}, target: {}, postCutoverChanges: [{ id: 'post' }] }).mode)
+    expect(planRollback({ source: { verified: true }, target: { verified: true }, postCutoverChanges: [{ id: 'post' }] }).mode)
       .toBe('forward-recovery');
-    expect(planRollback({ source: {}, target: {}, postCutoverChanges: [] }).mode)
+    expect(planRollback({ source: { verified: true }, target: { verified: true }, postCutoverChanges: [] }).mode)
       .toBe('reverse-conversion');
   });
 

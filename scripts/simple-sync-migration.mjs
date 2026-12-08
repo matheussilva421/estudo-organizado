@@ -31,6 +31,8 @@ const report = {
   complete: result.manifest.complete,
   cutoverBlocked: result.manifest.cutoverBlocked,
   manifest: result.manifest,
+  conflicts: result.conflicts,
+  recovery: result.recovery,
   unresolved: result.unresolved,
   decisions: result.decisions,
 };

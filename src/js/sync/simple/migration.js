@@ -20,11 +20,19 @@ function sourceState(localSnapshots) {
 }
 
 function snapshotComplete(localSnapshots) {
-  const first = Array.isArray(localSnapshots) ? localSnapshots[0] : localSnapshots;
-  if (!isObject(first)) return false;
-  if (first.complete === false || first.completeness?.complete === false) return false;
-  if (first.complete === true || first.completeness?.complete === true) return true;
-  return Boolean(first.state || first.payload || first.data || first.schemaVersion);
+  const snapshots = Array.isArray(localSnapshots) ? localSnapshots : [localSnapshots];
+  if (!snapshots.length) return false;
+  return snapshots.every(first => {
+    if (!isObject(first)) return false;
+    if (first.complete === false || first.completeness?.complete === false) return false;
+    if (first.complete === true || first.completeness?.complete === true) return true;
+    return Boolean(first.state || first.payload || first.data || first.schemaVersion);
+  });
+}
+
+function statesFromSnapshots(localSnapshots) {
+  const snapshots = Array.isArray(localSnapshots) ? localSnapshots : [localSnapshots];
+  return snapshots.map(sourceState).filter(Boolean);
 }
 
 function sortedRecords(records) {
@@ -42,13 +50,36 @@ function recordHash(record) {
 
 function tombstonedBlockIds(records) {
   return (records?.tombstones || []).map(record => record.data).filter(Boolean).map(item => {
-    const collection = item.collection || item.entityType || item.type;
+    const collection = item.collection || item.entityType || item.type || item.col;
     const id = item.id ?? item.entityId ?? item.key;
     return collection === 'retaFinalBlocos' ? String(id) : null;
   }).filter(Boolean);
 }
 
-export function convertLegacy({ scope, localSnapshots, remoteRecords, receipts = [], conflicts = [] } = {}) {
+function mergeRecordSets(states, conflicts) {
+  const merged = {};
+  states.forEach((state, index) => {
+    const converted = convertBackupV12(state);
+    for (const [collection, items] of Object.entries(converted.records)) {
+      merged[collection] ||= [];
+      const byKey = new Map(merged[collection].map(record => [`${record.entityType}:${record.entityId}`, record]));
+      for (const record of items) {
+        const key = `${record.entityType}:${record.entityId}`;
+        const existing = byKey.get(key);
+        if (existing && canonical(existing.data) !== canonical(record.data)) {
+          conflicts.push({ type: 'snapshot-conflict', snapshotIndex: index, key });
+        } else if (!existing) {
+          byKey.set(key, clone(record));
+          merged[collection].push(clone(record));
+        }
+      }
+    }
+  });
+  return merged;
+}
+
+export function convertLegacy({ scope, localSnapshots, remoteRecords, receipts = [], conflicts = [],
+  planRevision = null } = {}) {
   if (!isObject(scope) || !scope.uid || !scope.generation) {
     throw new TypeError('Migration requires uid and generation scope.');
   }
@@ -57,7 +88,11 @@ export function convertLegacy({ scope, localSnapshots, remoteRecords, receipts =
     state = reconstituteBackupV12(remoteRecords);
   }
   if (!state) throw new TypeError('Migration source is unavailable.');
-  const converted = convertBackupV12(state);
+  const states = statesFromSnapshots(localSnapshots);
+  const mergedConflicts = clone(conflicts);
+  const converted = states.length > 1
+    ? { records: mergeRecordSets(states, mergedConflicts), manifestDraft: convertBackupV12(state).manifestDraft }
+    : convertBackupV12(state);
   const records = clone(converted.records);
   const deletedBlocks = tombstonedBlockIds(records);
   records.retaFinalBlocos = records.retaFinalBlocos.filter(record => !deletedBlocks.includes(String(record.entityId)));
@@ -68,24 +103,28 @@ export function convertLegacy({ scope, localSnapshots, remoteRecords, receipts =
       unresolved.push({ type: status.includes('ambig') ? 'ambiguous-ack' : 'unsent', receiptId: receipt?.id || receipt?.intentId });
     }
   }
-  for (const conflict of conflicts || []) {
+  for (const conflict of mergedConflicts) {
     if (conflict?.status !== 'resolved') unresolved.push({ type: 'conflict', conflictId: conflict?.id });
   }
   const complete = snapshotComplete(localSnapshots) && unresolved.length === 0;
   const ordered = sortedRecords(records);
+  const countsByCollection = Object.fromEntries(Object.entries(records).map(([collection, items]) => [collection, items.length]));
+  const collectionDigests = Object.fromEntries(Object.entries(records).map(([collection, items]) =>
+    [collection, sha256Utf8(canonical([...items].sort((a, b) =>
+      String(a.entityType).localeCompare(String(b.entityType)) || String(a.entityId).localeCompare(String(b.entityId)))))]));
   const manifest = {
     schemaVersion: converted.manifestDraft.schemaVersion,
     digestAlgorithm: 'SHA-256',
     businessDigest: converted.manifestDraft.businessDigest,
-    counts: converted.manifestDraft.counts,
-    collectionDigests: converted.manifestDraft.collectionDigests,
+    counts: { total: Object.values(countsByCollection).reduce((sum, count) => sum + count, 0), byCollection: countsByCollection },
+    collectionDigests,
     records: ordered.map(record => ({ collection: record.collection, entityType: record.entityType,
       entityId: record.entityId, hash: recordHash(record) })),
     deletedIds: deletedBlocks.map(id => `retaFinalBlocos:${id}`).sort(),
-    planIds: [state.planejamento?.planId, converted.manifestDraft.planId].filter(Boolean),
-    revision: Number(state.planejamento?.revision) || null,
+    planIds: [state.planejamento?.planId, converted.manifestDraft.planId, planRevision?.pointer?.planId].filter(Boolean),
+    revision: Number(state.planejamento?.revision || planRevision?.pointer?.revision) || null,
     complete,
-    cutoverBlocked: !complete || unresolved.length > 0 || conflicts.some(conflict => conflict?.status !== 'resolved'),
+    cutoverBlocked: !complete || unresolved.length > 0 || mergedConflicts.some(conflict => conflict?.status !== 'resolved'),
   };
   manifest.hash = sha256Utf8(canonical(manifest));
   return {
@@ -97,8 +136,9 @@ export function convertLegacy({ scope, localSnapshots, remoteRecords, receipts =
     decisionByReceipt: Object.fromEntries(receipts.map(receipt => [receipt?.id || receipt?.intentId,
       ['confirmed', 'acknowledged', 'acked'].includes(String(receipt?.status || '').toLowerCase())
         ? 'confirmed' : 'unresolved'])),
-    conflicts: clone(conflicts),
+    conflicts: mergedConflicts,
     unresolved,
+    recovery: { receipts: clone(receipts), conflicts: mergedConflicts },
   };
 }
 
@@ -121,6 +161,9 @@ export function planRollback({ source, target, postCutoverChanges = [] } = {}) {
       reason: 'post-cutover-changes-must-be-preserved',
       steps: ['freeze-writers', 'export-post-cutover-changes', 'forward-fix-or-reverse-convert'],
     };
+  }
+  if (source.verified !== true || target.verified !== true) {
+    return { mode: 'blocked', reason: 'semantic-equivalence-not-proven', steps: [] };
   }
   return {
     mode: 'reverse-conversion',
