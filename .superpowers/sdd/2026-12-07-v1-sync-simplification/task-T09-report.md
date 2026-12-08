@@ -35,7 +35,8 @@
 - Espaço livre em C: abertura desta rodada ~433,5 GB; medição antes do commit ~433,0 GB (redução ~0,5 GB, abaixo do limiar de investigação de 5 GB). Sem artefato volumoso ou temporário criado intencionalmente; nada removido.
 - Dados existentes preservados; checkout principal não alterado.
 - Commit local da rodada 1: `f6cc18b7` (`fix(backup): bind snapshots and wire opt-in adapter`). Rodada 2: `92c4fefb` (`fix(backup): gate restore on conflicts and local recovery`); sem push/deploy.
-- Round 3 exige `persistPreRestoreBackup` e `getStateFingerprint` no adapter; o restore só prossegue após persistência confirmada e nova validação de scope, fingerprint e conflitos. Commit local após validação focada; sem push/deploy.
+- Round 3 exige `persistPreRestoreBackup` e `getStateFingerprint` no adapter; o restore só prossegue após persistência confirmada e nova validação de scope, fingerprint e conflitos. Commit de implementação: `02c70fb2` (`fix(backup): bind restore to current scope and state`); sem push/deploy.
+- Hook local fez bump automático `10.40 → 10.41` no commit da rodada 3, incluindo `src/index.html`, `src/sw.js`, `src/js/sync/sync-diagnostic.js` e `tests/unit/css-architecture.test.js`.
 - Hook local fez bump automático `10.39 → 10.40`, incluindo `src/index.html`, `src/sw.js`, `src/js/sync/sync-diagnostic.js` e `tests/unit/css-architecture.test.js` no commit da rodada 2.
 - O hook local fez bump automático `10.38 → 10.39`, incluindo `src/index.html`, `src/sw.js`, `src/js/sync/sync-diagnostic.js` e `tests/unit/css-architecture.test.js` no commit.
 - Próximo passo: instalar o adapter apenas a partir de contexto simples elegível e executar E2E isolado quando Chromium estiver disponível.
