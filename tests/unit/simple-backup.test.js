@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { createExportableState } from '../../src/js/store/export-state.js';
+import { normalizeStateRecords } from '../../src/js/sync/simple/domain-commands.js';
 import { applyDelta, createProjection } from '../../src/js/sync/simple/projection.js';
 import {
+  buildInstalledBackupEnvelope,
   buildBackupEnvelope,
+  getSimpleBackupAdapter,
   previewRestore,
+  registerSimpleBackupAdapter,
   validateBackupEnvelope,
 } from '../../src/js/sync/simple/backup.js';
 import { createBaseState, createEvento } from '../helpers/state-builders.js';
@@ -13,14 +17,15 @@ const EXPECTED_KINDS = [
 ];
 const scope = { uid: 'synthetic-user', generation: 'synthetic-generation' };
 
-function completeProjection({ pending = false } = {}) {
+function completeProjection({ pending = false, state = createBaseState({ schemaVersion: 12 }) } = {}) {
+  const records = normalizeStateRecords(state);
   let projection = createProjection({ scope, expectedKinds: EXPECTED_KINDS });
   for (const kind of EXPECTED_KINDS) {
     projection = applyDelta(projection, {
       uid: scope.uid,
       generation: scope.generation,
       kind,
-      changes: [],
+      changes: Object.entries(records[kind]).map(([id, data]) => ({ type: 'added', id, data })),
       metadata: { fromCache: false, hasPendingWrites: pending },
     }).projection;
   }
@@ -57,8 +62,8 @@ describe('simple backup envelope', () => {
   });
 
   it('complete_pending_snapshot_labeled_unconfirmed', async () => {
-    const projection = completeProjection();
     const state = createBaseState({ schemaVersion: 12 });
+    const projection = completeProjection({ state });
     const envelope = await buildBackupEnvelope({
       projection,
       recovery: { state, pendingUnconfirmed: true, drafts: [{ intentId: 'pending-1' }] },
@@ -71,9 +76,10 @@ describe('simple backup envelope', () => {
   });
 
   it('hash_roundtrip_semantic_equality', async () => {
+    const state = createBaseState({ schemaVersion: 12 });
     const envelope = await buildBackupEnvelope({
-      projection: completeProjection(),
-      recovery: createBaseState({ schemaVersion: 12 }),
+      projection: completeProjection({ state }),
+      recovery: state,
       scope,
     });
     const reordered = Object.fromEntries(Object.entries(envelope).reverse());
@@ -90,7 +96,7 @@ describe('simple backup envelope', () => {
       eventos: [createEvento({ id: 'legacy-evento', aulaId: 'legacy-aula' })],
     });
     const envelope = await buildBackupEnvelope({
-      projection: completeProjection(), recovery: legacy, scope,
+      projection: completeProjection({ state: legacy }), recovery: legacy, scope,
     });
     const preview = previewRestore(envelope, createBaseState({ schemaVersion: 12 }));
 
@@ -101,9 +107,10 @@ describe('simple backup envelope', () => {
   });
 
   it('corrupt_hash_rejected', async () => {
+    const state = createBaseState({ schemaVersion: 12 });
     const envelope = await buildBackupEnvelope({
-      projection: completeProjection(),
-      recovery: createBaseState({ schemaVersion: 12 }),
+      projection: completeProjection({ state }),
+      recovery: state,
       scope,
     });
     const corrupt = structuredClone(envelope);
@@ -119,8 +126,10 @@ describe('simple backup envelope', () => {
     state.config.extension = { clientSecret: 'SYNTHETIC_CLIENT_SECRET' };
     state.driveFileId = 'SYNTHETIC_DRIVE_ID';
     state.cache = { lastSnapshot: { value: 'SYNTHETIC_CACHE' } };
+    const projectionState = createBaseState({ schemaVersion: 12 });
+    projectionState.config.extension = {};
     const envelope = await buildBackupEnvelope({
-      projection: completeProjection(), recovery: state, scope,
+      projection: completeProjection({ state: projectionState }), recovery: state, scope,
     });
 
     const legacyExport = createExportableState(state);
@@ -141,7 +150,7 @@ describe('simple backup envelope', () => {
       schemaVersion: 12, eventos: [createEvento({ id: 'incoming' })],
     });
     const envelope = deepFreeze(await buildBackupEnvelope({
-      projection: completeProjection(),
+      projection: completeProjection({ state: incoming }),
       recovery: incoming,
       scope,
     }));
@@ -157,6 +166,68 @@ describe('simple backup envelope', () => {
     expect(preview.changes.collections.eventos).toMatchObject({ added: 1, removed: 1 });
     expect(envelope).toEqual(beforeEnvelope);
     expect(current).toEqual(beforeCurrent);
+  });
+
+  it('complete_backup_rejects_projection_state_mismatch', async () => {
+    const projectionState = createBaseState({
+      schemaVersion: 12, eventos: [createEvento({ id: 'projection-event' })],
+    });
+    const recoveryState = createBaseState({
+      schemaVersion: 12, eventos: [createEvento({ id: 'different-event' })],
+    });
+
+    await expect(buildBackupEnvelope({
+      projection: completeProjection({ state: projectionState }),
+      recovery: recoveryState,
+      scope,
+    })).rejects.toThrow(/projection|snapshot|consistent/i);
+  });
+
+  it('nested_pending_envelope_is_preserved_as_unconfirmed', async () => {
+    const state = createBaseState({ schemaVersion: 12 });
+    const pendingEnvelope = { pendingOperations: [{ opId: 'nested-pending' }] };
+    const envelope = await buildBackupEnvelope({
+      projection: completeProjection({ state }),
+      recovery: { state, recoveryEnvelope: { envelope: pendingEnvelope } },
+      scope,
+    });
+
+    expect(envelope.pendingUnconfirmed).toBe(true);
+    expect(envelope.recovery).toEqual({ envelope: pendingEnvelope });
+  });
+
+  it('backup_scope_requires_matching_uid_and_generation', async () => {
+    const state = createBaseState({ schemaVersion: 12 });
+    const projection = completeProjection({ state });
+
+    await expect(buildBackupEnvelope({ projection, recovery: state }))
+      .rejects.toThrow(/scope/i);
+    await expect(buildBackupEnvelope({ projection, recovery: state, scope: { uid: scope.uid } }))
+      .rejects.toThrow(/scope/i);
+    await expect(buildBackupEnvelope({
+      projection, recovery: state, scope: { uid: 'other-user', generation: scope.generation },
+    })).rejects.toThrow(/scope/i);
+    await expect(buildBackupEnvelope({
+      projection, recovery: state, scope: { uid: scope.uid, generation: 'other-generation' },
+    })).rejects.toThrow(/scope/i);
+  });
+
+  it('simple_backup_adapter_is_opt_in_and_removable', async () => {
+    expect(getSimpleBackupAdapter()).toBeNull();
+    const state = createBaseState({ schemaVersion: 12 });
+    const adapter = {
+      readSnapshot: vi.fn(() => ({ projection: completeProjection({ state }), recovery: state, scope })),
+      restore: vi.fn(),
+    };
+    const uninstall = registerSimpleBackupAdapter(adapter);
+    try {
+      const envelope = await buildInstalledBackupEnvelope();
+      expect(adapter.readSnapshot).toHaveBeenCalledOnce();
+      expect(validateBackupEnvelope(envelope).ok).toBe(true);
+    } finally {
+      uninstall();
+    }
+    expect(getSimpleBackupAdapter()).toBeNull();
   });
 
   it('drive_is_not_automatic_writer', async () => {

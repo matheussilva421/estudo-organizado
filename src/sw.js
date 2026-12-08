@@ -1,4 +1,4 @@
-const APP_VERSION = '10.38';
+const APP_VERSION = '10.39';
 const CACHE_NAME = `estudo-organizado-v${APP_VERSION}`;
 
 const ASSET_PATHS = [

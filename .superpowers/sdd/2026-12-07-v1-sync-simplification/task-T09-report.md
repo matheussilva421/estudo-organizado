@@ -4,31 +4,32 @@
 
 - Implementado no worktree `codex/v1-sync-simplification`, checkpoint inicial `b12a3185`.
 - `src/js/sync/simple/backup.js` cria envelopes assinados por hash semântico `canonical-json-v1+sha256`, valida envelopes e JSON legado, e prepara prévia somente de leitura.
-- A captura usa `getCompleteness`/`captureConsistentState`; completude desconhecida bloqueia backup normal. `allowPartial` produz rótulo explícito `BACKUP PARCIAL`.
+- A captura usa `getCompleteness`/`captureConsistentState`; backup completo compara canonicamente a projeção capturada com `normalizeStateRecords` do JSON exportado. Divergência bloqueia o completo ou rebaixa para parcial quando autorizado.
 - O payload continua sendo JSON de estado legado schema 12 criado por `createExportableState`, preservando IDs. A sanitização remove credenciais, caches e campos operacionais. Pendências ficam identificadas como não confirmadas e o envelope de recuperação só é incluído quando fornecido e necessário.
+- Escopo exige strings não vazias `uid` e `generation` que coincidam com a projeção. Pendências são buscadas recursivamente em `recovery`, `recoveryEnvelope` e `envelope`, incluindo `drafts`, `pendingOperations` e `pendingUnconfirmed`.
+- Adapter de backup simples é opt-in. Sem registro, exportação/importação seguem JSON legado. Com registro, exportação usa envelope verificado; importação valida e abre prévia antes da mutação, bloqueando restore parcial. Nenhum adapter foi ativado automaticamente em produção.
 - O Drive deixou de iniciar envio ao concluir OAuth; o envio continua disponível pela ação manual.
-- Testes E2E têm scaffold intencionalmente ignorado: **NOT_RUN** (sem adapter/UI E2E neste escopo focado).
+- Testes E2E têm scaffold intencionalmente ignorado: **NOT_RUN**.
 
 ## Verificação
 
-- `tests/unit/simple-backup.test.js`: **PASS 8/8** (ciclo focado confirmado antes do fechamento).
-- Regressão focada `simple-backup`, `backup-restore`, `simple-projection`, `drive-sync`: **PASS 43/43** no estado antes da verificação experimental adicional.
-- A verificação experimental de igualdade estrita entre state e projeção falhou em fixture com campos secretos sanitizados; removi esse experimento e mantive os oito testes pedidos. Não executei nova suíte após essa reversão.
+- Controlador confirmou **11/11** em `simple-backup` e **36/36** em `config-view` para esta rodada de correção.
+- Execução local focada dos seis arquivos `simple-backup`, `backup-restore`, `simple-projection`, `config-view`, `config-actions` e `drive-sync`: **PASS 116/116**.
+- `git diff --check`: **PASS** nesta rodada.
 - E2E `tests/e2e/simple-backup.spec.js`: **NOT_RUN**, scaffold marcado `test.skip`.
-- `git diff --check`: **PASS** antes do commit.
-- Suíte completa e E2E: **NOT_RUN** a pedido.
+- Suíte completa e E2E: **NOT_RUN**.
 
 ## Limites e riscos
 
 - O envelope guarda o formato legado restaurável e uma prova/hash da projeção consistente; não converte a projeção normalizada em substituto da árvore V12.
-- A criação do envelope exige `recovery` com estado JSON legado válido. Chamadores de produção ainda precisam fornecer a captura/projeção e esse estado na mesma fronteira consistente.
-- Não houve integração da interface de exportação/restauração nem teste de navegador.
+- A criação do envelope exige `recovery` com estado JSON legado válido. O adapter deve fornecer captura/projeção e estado na mesma fronteira consistente.
+- UI coberta por unit tests; navegador/E2E não verificado.
 - Nenhuma conta externa, backend, credencial ou escritor automático do Drive foi usado.
 
 ## Higiene e Git
 
-- Espaço livre em C: início ~435,3 GB; fechamento ~433,5 GB (redução observada ~1,7 GB durante as verificações, abaixo do limiar de investigação de 5 GB). Sem artefato volumoso ou temporário criado intencionalmente; nada removido.
+- Espaço livre em C: abertura desta rodada ~433,5 GB; medição antes do commit ~433,0 GB (redução ~0,5 GB, abaixo do limiar de investigação de 5 GB). Sem artefato volumoso ou temporário criado intencionalmente; nada removido.
 - Dados existentes preservados; checkout principal não alterado.
-- Commit local `feat(backup): verify complete export and isolated recovery`, worktree limpo após commit; sem push/deploy.
-- O hook local executou bump automático `10.37 → 10.38`, incluindo `src/index.html`, `src/sw.js`, `src/js/sync/sync-diagnostic.js` e `tests/unit/css-architecture.test.js` no commit.
-- Próximo passo: integrar o adapter/UI em uma tarefa autorizada e executar E2E isolado.
+- Commit local desta correção: `fb8eb07f` (`fix(backup): bind snapshots and wire opt-in adapter`); sem push/deploy.
+- O hook local fez bump automático `10.38 → 10.39`, incluindo `src/index.html`, `src/sw.js`, `src/js/sync/sync-diagnostic.js` e `tests/unit/css-architecture.test.js` no commit.
+- Próximo passo: instalar o adapter apenas a partir de contexto simples elegível e executar E2E isolado quando Chromium estiver disponível.

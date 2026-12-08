@@ -29,6 +29,14 @@ import {
 } from '../../cloud-sync.js?v=8.37';
 import { previewDriveRestore, pullFromDrive } from '../../drive-sync.js?v=8.37';
 import { previewRestoreImpact, validateBackupPayload } from '../../backup-restore.js?v=8.37';
+import {
+  buildInstalledBackupEnvelope,
+  getSimpleBackupAdapter,
+  isBackupEnvelope,
+  previewRestore as previewVerifiedRestore,
+  registerSimpleBackupAdapter,
+  validateBackupEnvelope,
+} from '../../sync/simple/backup.js?v=8.37';
 import { renderRestoreImpactSummary } from './backup-settings.js?v=8.37';
 
 export function archiveOldEvents(days = 90) {
@@ -54,8 +62,8 @@ export function archiveOldEvents(days = 90) {
   );
 }
 
-export function exportData() {
-  const blob = new Blob([JSON.stringify(createExportableState(), null, 2)], {
+function downloadJsonBackup(payload, successMessage = 'Dados exportados!') {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
     type: 'application/json',
   });
   const url = URL.createObjectURL(blob);
@@ -64,7 +72,20 @@ export function exportData() {
   a.download = `estudo-organizado-backup-${todayStr()}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
-  showToast('Dados exportados!', 'success');
+  showToast(successMessage, 'success');
+}
+
+export function setSimpleBackupAdapter(adapter) {
+  return registerSimpleBackupAdapter(adapter);
+}
+
+export function exportData() {
+  if (getSimpleBackupAdapter()) {
+    return buildInstalledBackupEnvelope()
+      .then(envelope => downloadJsonBackup(envelope, 'Backup verificado exportado!'))
+      .catch(() => showToast('Não foi possível criar um backup verificado neste contexto.', 'error'));
+  }
+  downloadJsonBackup(createExportableState());
 }
 
 export function openRestorePreviewModal(payload = state, options = {}) {
@@ -78,7 +99,13 @@ export function openRestorePreviewModal(payload = state, options = {}) {
   }
 
   const sourceLabel = options.sourceLabel || 'backup selecionado';
-  const impact = previewRestoreImpact(state, payload || {});
+  const impact = options.impact || previewRestoreImpact(state, payload || {});
+  const warnings = (options.verification?.conflicts || []).map(conflict => {
+    if (conflict.reason === 'pending-unconfirmed') return 'O backup contém alterações ainda não confirmadas.';
+    if (conflict.reason === 'partial-backup') return 'O backup é parcial e não pode ser restaurado como estado completo.';
+    if (conflict.reason === 'existing-record-changed') return 'Há registros existentes com conteúdo diferente.';
+    return 'O backup requer revisão antes de continuar.';
+  });
   title.textContent = 'Prévia de restauração';
   body.innerHTML = `
     <div class="restore-preview-modal">
@@ -87,6 +114,7 @@ export function openRestorePreviewModal(payload = state, options = {}) {
       <div class="restore-preview-warning">
         A restauração pode substituir eventos, editais, hábitos, revisões e configurações locais.
       </div>
+      ${warnings.map(warning => `<div class="restore-preview-warning">${esc(warning)}</div>`).join('')}
       <div class="config-actions-row">
         <button type="button" class="btn btn-ghost btn-sm" data-action="export-data">
           <i class="fa fa-download"></i> Exportar antes de restaurar
@@ -96,6 +124,7 @@ export function openRestorePreviewModal(payload = state, options = {}) {
   `;
   saveBtn.textContent = options.label || 'Restaurar';
   saveBtn.className = 'btn btn-danger';
+  saveBtn.disabled = options.canConfirm === false;
   saveBtn.onclick = () => {
     if (typeof options.onConfirm === 'function') {
       options.onConfirm();
@@ -117,11 +146,15 @@ export function importData() {
       return;
     }
     const reader = new FileReader();
-    reader.onload = (ev) => {
+    reader.onload = async (ev) => {
       try {
         const imported = JSON.parse(ev.target.result);
         if (typeof imported !== 'object' || imported === null || Array.isArray(imported)) {
           showToast('Arquivo inválido! O JSON não contém um objeto de dados válido.', 'error');
+          return;
+        }
+        if (isBackupEnvelope(imported)) {
+          await previewVerifiedBackupRestore(imported, file);
           return;
         }
         const hasValidStructure =
@@ -165,6 +198,27 @@ export function importData() {
   };
   document.body.appendChild(input);
   input.click();
+}
+
+export async function previewVerifiedBackupRestore(envelope, file = { name: 'backup verificado' }) {
+  const adapter = getSimpleBackupAdapter();
+  const validation = validateBackupEnvelope(envelope);
+  if (!validation.ok || !adapter) {
+    showToast('Backup verificado inválido ou sem adapter simples instalado.', 'error');
+    return false;
+  }
+  const preview = previewVerifiedRestore(envelope, state);
+  return openRestorePreviewModal(envelope.data, {
+    sourceLabel: file.name || 'backup verificado',
+    label: 'Restaurar backup verificado',
+    impact: preview.changes,
+    verification: preview,
+    canConfirm: preview.complete,
+    onConfirm: () => {
+      if (preview.complete) return adapter.restore(envelope);
+      return false;
+    },
+  });
 }
 
 function openRemoteRestorePreview(sourceLabel, previewPromise, onConfirm, label) {

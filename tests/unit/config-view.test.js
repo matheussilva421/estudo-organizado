@@ -9,6 +9,9 @@ describe('views/config-view.js', () => {
   let firestoreSync;
   let cloudSync;
   let driveSync;
+  let simpleBackup;
+  let simpleAdapter;
+  let installedSimpleAdapter;
   let configView;
 
   beforeEach(async () => {
@@ -86,6 +89,30 @@ describe('views/config-view.js', () => {
       previewDriveRestore: vi.fn(() => Promise.resolve({ eventos: [{ id: 'drive_remote' }], config: {} })),
       pullFromDrive: vi.fn(),
     };
+    simpleAdapter = {
+      readSnapshot: vi.fn(() => ({
+        projection: {},
+        recovery: { schemaVersion: 12, eventos: [], config: {} },
+        scope: { uid: 'synthetic-user', generation: 'synthetic-generation' },
+      })),
+      restore: vi.fn(),
+    };
+    installedSimpleAdapter = null;
+    simpleBackup = {
+      buildBackupEnvelope: vi.fn(async () => ({ format: 'verified-envelope' })),
+      buildInstalledBackupEnvelope: vi.fn(async () => {
+        const snapshot = await installedSimpleAdapter.readSnapshot();
+        return simpleBackup.buildBackupEnvelope(snapshot);
+      }),
+      getSimpleBackupAdapter: vi.fn(() => installedSimpleAdapter),
+      isBackupEnvelope: vi.fn(value => value?.format === 'verified-envelope'),
+      previewRestore: vi.fn(() => ({ changes: { totals: {} }, conflicts: [], complete: true })),
+      validateBackupEnvelope: vi.fn(() => ({ ok: true, completeness: { complete: true, label: 'complete' } })),
+      registerSimpleBackupAdapter: vi.fn(adapter => {
+        installedSimpleAdapter = adapter;
+        return () => { installedSimpleAdapter = null; };
+      }),
+    };
     vi.doMock('../../src/js/backup-restore.js?v=8.37', () => ({
       previewRestoreImpact: vi.fn(() => ({
         totals: { added: 2, removed: 1, changed: 1, preserved: 3 },
@@ -117,6 +144,7 @@ describe('views/config-view.js', () => {
     vi.doMock('../../src/js/sync/firestore-sync-engine.js?v=8.37', () => firestoreSync);
     vi.doMock('../../src/js/cloud-sync.js?v=8.37', () => cloudSync);
     vi.doMock('../../src/js/drive-sync.js?v=8.37', () => driveSync);
+    vi.doMock('../../src/js/sync/simple/backup.js?v=8.37', () => simpleBackup);
 
     configView = await import('../../src/js/views/config-view.js?v=8.37');
   });
@@ -243,6 +271,61 @@ describe('views/config-view.js', () => {
       expect(mockCreateObjectURL).toHaveBeenCalled();
       expect(mockClick).toHaveBeenCalled();
       expect(appModule.showToast).toHaveBeenCalledWith('Dados exportados!', 'success');
+    });
+
+    it('uses a verified envelope only when the simple adapter is installed', async () => {
+      const mockCreateObjectURL = vi.fn(() => 'blob:verified');
+      vi.stubGlobal('URL', { createObjectURL: mockCreateObjectURL, revokeObjectURL: vi.fn() });
+      const click = vi.fn();
+      vi.spyOn(document, 'createElement').mockReturnValue({ click, href: '', download: '' });
+      configView.setSimpleBackupAdapter(simpleAdapter);
+
+      await configView.exportData();
+
+      expect(simpleBackup.buildBackupEnvelope).toHaveBeenCalledWith(await simpleAdapter.readSnapshot());
+      expect(mockCreateObjectURL).toHaveBeenCalled();
+      expect(storeModule.createExportableState).not.toHaveBeenCalled();
+      expect(click).toHaveBeenCalled();
+    });
+  });
+
+  describe('verified backup restore adapter', () => {
+    it('validates and previews an envelope before invoking restore callback', async () => {
+      document.body.innerHTML = `
+        <div id="modal-prompt"><span id="modal-prompt-title"></span>
+          <div id="modal-prompt-body"></div><button id="modal-prompt-save"></button></div>`;
+      configView.setSimpleBackupAdapter(simpleAdapter);
+      const file = { name: 'verified.json' };
+      await configView.previewVerifiedBackupRestore({ format: 'verified-envelope' }, file);
+
+      expect(simpleBackup.validateBackupEnvelope).toHaveBeenCalledWith({ format: 'verified-envelope' });
+      expect(simpleBackup.previewRestore).toHaveBeenCalledWith({ format: 'verified-envelope' }, storeModule.state);
+      expect(simpleAdapter.restore).not.toHaveBeenCalled();
+      expect(appModule.openModal).toHaveBeenCalledWith('modal-prompt');
+      document.getElementById('modal-prompt-save').click();
+      expect(simpleAdapter.restore).toHaveBeenCalledWith({ format: 'verified-envelope' });
+    });
+
+    it('keeps partial verified backups in preview without allowing restore', async () => {
+      simpleBackup.validateBackupEnvelope.mockReturnValue({
+        ok: true,
+        completeness: { complete: false, label: 'partial' },
+      });
+      simpleBackup.previewRestore.mockReturnValue({
+        changes: { totals: {} },
+        conflicts: [{ reason: 'partial-backup' }],
+        complete: false,
+      });
+      document.body.innerHTML = `
+        <div id="modal-prompt"><span id="modal-prompt-title"></span>
+          <div id="modal-prompt-body"></div><button id="modal-prompt-save"></button></div>`;
+      configView.setSimpleBackupAdapter(simpleAdapter);
+      await configView.previewVerifiedBackupRestore({ format: 'verified-envelope' });
+
+      expect(document.getElementById('modal-prompt-save').disabled).toBe(true);
+      expect([...document.querySelectorAll('.restore-preview-warning')]
+        .some(node => node.textContent.includes('parcial'))).toBe(true);
+      expect(simpleAdapter.restore).not.toHaveBeenCalled();
     });
   });
 

@@ -247,7 +247,9 @@ export {
   exportData,
   importData,
   openRestorePreviewModal,
+  previewVerifiedBackupRestore,
   restoreBackupFromSelectedSource,
+  setSimpleBackupAdapter,
 } from './config/data-management.js?v=8.37';
 
 // Re-exported from sync-center.js for backward compatibility

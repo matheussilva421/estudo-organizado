@@ -1,5 +1,6 @@
 import { validateBackupPayload, previewRestoreImpact } from '../../backup-restore.js';
 import { createExportableState } from '../../store/export-state.js';
+import { normalizeStateRecords } from './domain-commands.js';
 import { captureConsistentState, getCompleteness } from './projection.js';
 import { sha256Utf8 } from '../v1-next/sha256.js';
 
@@ -17,6 +18,37 @@ const OPERATIONAL_KEYS = new Set([
 ]);
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+let simpleBackupAdapter = null;
+
+/** Explicit installation keeps the product's legacy backup path as the default. */
+export function registerSimpleBackupAdapter(adapter) {
+  if (adapter === null) {
+    simpleBackupAdapter = null;
+    return () => {};
+  }
+  if (!isObject(adapter) || typeof adapter.readSnapshot !== 'function' ||
+    typeof adapter.restore !== 'function') {
+    throw new TypeError('Simple backup adapter requires readSnapshot and restore callbacks.');
+  }
+  simpleBackupAdapter = adapter;
+  return () => {
+    if (simpleBackupAdapter === adapter) simpleBackupAdapter = null;
+  };
+}
+
+export function getSimpleBackupAdapter() {
+  return simpleBackupAdapter;
+}
+
+export async function buildInstalledBackupEnvelope({ allowPartial = false } = {}) {
+  if (!simpleBackupAdapter) return null;
+  const snapshot = await simpleBackupAdapter.readSnapshot();
+  return buildBackupEnvelope({ ...snapshot, allowPartial });
+}
+
+export function isBackupEnvelope(value) {
+  return isObject(value) && value.format === FORMAT;
+}
 
 function canonicalJson(value) {
   if (value === null || typeof value !== 'object') {
@@ -107,10 +139,17 @@ function normalizeCompleteness(evidence, projectionData, label) {
 }
 
 function hasUnconfirmedRecovery(recovery, evidence) {
-  return recovery?.pendingUnconfirmed === true ||
-    (Array.isArray(recovery?.drafts) && recovery.drafts.length > 0) ||
-    (Array.isArray(recovery?.pendingOperations) && recovery.pendingOperations.length > 0) ||
-    (Array.isArray(evidence?.pendingKinds) && evidence.pendingKinds.length > 0);
+  const seen = new Set();
+  const hasPending = value => {
+    if (!isObject(value) || seen.has(value)) return false;
+    seen.add(value);
+    if (value.pendingUnconfirmed === true ||
+      ['drafts', 'pendingOperations'].some(key => Array.isArray(value[key]) && value[key].length > 0)) {
+      return true;
+    }
+    return ['recovery', 'recoveryEnvelope', 'envelope'].some(key => hasPending(value[key]));
+  };
+  return hasPending(recovery) || (Array.isArray(evidence?.pendingKinds) && evidence.pendingKinds.length > 0);
 }
 
 function recoveryEnvelope(recovery, pendingUnconfirmed) {
@@ -125,7 +164,11 @@ function recoveryEnvelope(recovery, pendingUnconfirmed) {
 
 /** Build a detached V12 JSON backup whose completeness is bound to a T04 projection snapshot. */
 export async function buildBackupEnvelope({ projection, recovery, scope, allowPartial = false } = {}) {
-  if (!isObject(scope)) throw new TypeError('Backup requires an explicit scope.');
+  if (typeof scope?.uid !== 'string' || !scope.uid ||
+    typeof scope?.generation !== 'string' || !scope.generation ||
+    scope.uid !== projection?.scope?.uid || scope.generation !== projection?.scope?.generation) {
+    throw new TypeError('Backup scope requires matching UID and generation strings.');
+  }
   let evidence;
   try {
     evidence = getCompleteness(projection);
@@ -140,7 +183,14 @@ export async function buildBackupEnvelope({ projection, recovery, scope, allowPa
   const validation = validateBackupPayload(data);
   if (!validation.ok) throw new TypeError('Recovery state is not a valid legacy JSON backup.');
 
-  const label = evidence.complete ? 'complete' : 'partial';
+  let label = evidence.complete ? 'complete' : 'partial';
+  if (evidence.complete && canonicalJson(captured.data) !==
+    canonicalJson(normalizeStateRecords(data))) {
+    if (!allowPartial) {
+      throw new Error('Cannot build a complete backup: recovery state differs from the consistent projection snapshot.');
+    }
+    label = 'partial';
+  }
   const pendingUnconfirmed = hasUnconfirmedRecovery(recovery, evidence);
   const envelope = {
     format: FORMAT,
