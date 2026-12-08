@@ -25,6 +25,7 @@ const result = convertLegacy({
   remoteRecords: input.remoteRecords || null,
   receipts: input.receipts || [],
   conflicts: input.conflicts || [],
+  planRevision: input.planRevision || null,
 });
 const report = {
   dryRun: !execute,

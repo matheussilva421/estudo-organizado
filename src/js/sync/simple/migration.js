@@ -1,4 +1,5 @@
 import { auditBusinessEquivalence, convertBackupV12, reconstituteBackupV12 } from '../v1-next/backup-codec.js';
+import { applyPlanRevisionToState, resolveVisiblePlanRevision } from '../v1-next/reta-final.js';
 import { sha256Utf8 } from '../v1-next/sha256.js';
 
 const clone = value => value === undefined ? undefined : structuredClone(value);
@@ -67,7 +68,8 @@ function mergeRecordSets(states, conflicts) {
         const key = `${record.entityType}:${record.entityId}`;
         const existing = byKey.get(key);
         if (existing && canonical(existing.data) !== canonical(record.data)) {
-          conflicts.push({ type: 'snapshot-conflict', snapshotIndex: index, key });
+          conflicts.push({ type: 'snapshot-conflict', snapshotIndex: index, key,
+            existing: clone(existing.data), incoming: clone(record.data) });
         } else if (!existing) {
           byKey.set(key, clone(record));
           merged[collection].push(clone(record));
@@ -88,14 +90,25 @@ export function convertLegacy({ scope, localSnapshots, remoteRecords, receipts =
     state = reconstituteBackupV12(remoteRecords);
   }
   if (!state) throw new TypeError('Migration source is unavailable.');
-  const states = statesFromSnapshots(localSnapshots);
+  let states = statesFromSnapshots(localSnapshots);
+  if (planRevision && states.length) {
+    try {
+      const revision = resolveVisiblePlanRevision(planRevision.pointer, planRevision.records);
+      states = states.map(candidate => applyPlanRevisionToState(candidate, revision, {
+        pointerCommit: planRevision.pointer?.committedAt,
+        planningCommit: planRevision.planningCommit,
+      }));
+      state = states[0];
+    } catch (error) {
+      conflicts.push({ type: 'plan-revision-incomplete', reason: error?.code || error?.message });
+    }
+  }
   const mergedConflicts = clone(conflicts);
   const converted = states.length > 1
     ? { records: mergeRecordSets(states, mergedConflicts), manifestDraft: convertBackupV12(state).manifestDraft }
     : convertBackupV12(state);
   const records = clone(converted.records);
   const deletedBlocks = tombstonedBlockIds(records);
-  records.retaFinalBlocos = records.retaFinalBlocos.filter(record => !deletedBlocks.includes(String(record.entityId)));
   const unresolved = [];
   for (const receipt of receipts || []) {
     const status = String(receipt?.status || receipt?.state || '').toLowerCase();
@@ -115,7 +128,7 @@ export function convertLegacy({ scope, localSnapshots, remoteRecords, receipts =
   const manifest = {
     schemaVersion: converted.manifestDraft.schemaVersion,
     digestAlgorithm: 'SHA-256',
-    businessDigest: converted.manifestDraft.businessDigest,
+    businessDigest: sha256Utf8(canonical(ordered)),
     counts: { total: Object.values(countsByCollection).reduce((sum, count) => sum + count, 0), byCollection: countsByCollection },
     collectionDigests,
     records: ordered.map(record => ({ collection: record.collection, entityType: record.entityType,
@@ -162,7 +175,7 @@ export function planRollback({ source, target, postCutoverChanges = [] } = {}) {
       steps: ['freeze-writers', 'export-post-cutover-changes', 'forward-fix-or-reverse-convert'],
     };
   }
-  if (source.verified !== true || target.verified !== true) {
+  if (!source.manifestHash || !target.manifestHash || target.semanticEquivalenceVerified !== true) {
     return { mode: 'blocked', reason: 'semantic-equivalence-not-proven', steps: [] };
   }
   return {
