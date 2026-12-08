@@ -44,7 +44,13 @@ import {
 } from '../../sync/firestore-sync-engine.js?v=8.37';
 import { isLegacySyncBlocked } from '../../sync/v1-next/bootstrap.js?v=8.37';
 import { flushPrimarySyncNow } from '../../sync/sync-coordinator.js?v=8.37';
-import { syncAllChannels, isManualSyncRunning, syncFirestoreManually } from '../../sync/manual-sync.js?v=8.37';
+import {
+  syncAllChannels,
+  isManualSyncRunning,
+  syncFirestoreManually,
+  syncCloudflareManually,
+  isSimpleManualCloudflareInstalled,
+} from '../../sync/manual-sync.js?v=8.37';
 import { downloadSyncLog } from '../../sync/sync-diagnostic.js?v=8.37';
 import {
   openDownloadFromSourceDialog,
@@ -339,6 +345,15 @@ registerLegacySyncAction('sync-now', () => {
   return runManualSync('header-button');
 });
 registerLegacySyncAction('manual-sync-all', () => runManualSync('config-button'));
+registerAction('simple-cloudflare-backup', async () => {
+  if (!isSimpleManualCloudflareInstalled()) return false;
+  const result = await syncCloudflareManually();
+  const tone = result?.state === 'verified' ? 'success'
+    : result?.state === 'uploaded_unverified' ? 'info' : 'error';
+  showToast(result?.detail || 'O backup Cloudflare não foi concluído.', tone);
+  renderCurrentView();
+  return result;
+});
 registerAction('download-sync-log', async () => {
   setSyncPopoverOpen(false);
   try {

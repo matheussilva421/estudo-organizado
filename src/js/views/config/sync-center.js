@@ -8,7 +8,10 @@ import { esc } from "../../utils.js?v=8.37";
 import { isLegacySyncBlocked } from '../../sync/v1-next/bootstrap.js?v=8.37';
 import { buildSyncCenterModel } from "../../sync/sync-center.js?v=8.37";
 import { getFirestoreSyncStatus } from "../../sync/firestore-sync-engine.js?v=8.37";
-import { isSimpleManualFirestoreInstalled } from "../../sync/manual-sync.js?v=8.37";
+import {
+  isSimpleManualFirestoreInstalled,
+  isSimpleManualCloudflareInstalled,
+} from "../../sync/manual-sync.js?v=8.37";
 import { formatBackupDateTime } from "./backup-settings.js?v=8.37";
 import { renderRetaFinalConflictReview } from "../reta-final-conflicts.js?v=8.37";
 
@@ -662,6 +665,13 @@ function renderQuietSyncCenterCard() {
             Baixar diagnóstico de sincronização
           </button>` : ''}
 
+        ${isSimpleManualCloudflareInstalled() ? `
+        <div class="sync-manual-primary sync-manual-primary--cloudflare">
+          <button type="button" class="btn btn-outline btn-sm" data-action="simple-cloudflare-backup">
+            <i class="fa fa-cloud-arrow-up"></i> Sincronizar Cloudflare
+          </button>
+          <span class="sync-manual-primary-meta">Backup independente</span>
+        </div>` : ''}
         ${v1Status || isLegacySyncBlocked() ? '' : `
         <div class="sync-manual-primary">
           <button type="button" class="btn btn-primary btn-lg" data-action="manual-sync-all">

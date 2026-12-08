@@ -1,0 +1,194 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createBaseState } from '../helpers/state-builders.js';
+import { normalizeStateRecords } from '../../src/js/sync/simple/domain-commands.js';
+import { createProjection, applyDelta } from '../../src/js/sync/simple/projection.js';
+import { syncCloudflareNow } from '../../src/js/sync/simple/cloudflare.js';
+
+const KINDS = ['editais', 'disciplinas', 'eventos', 'habitos', 'retaFinalBlocos', 'meta', 'tombstones'];
+const baseScope = { uid: 'uid-a', generation: 'generation-a', epoch: 1 };
+
+function fixture(scope = baseScope, recovery = createBaseState({ schemaVersion: 12 })) {
+  const records = normalizeStateRecords(recovery);
+  let projection = createProjection({ scope, expectedKinds: KINDS });
+  for (const kind of KINDS) {
+    projection = applyDelta(projection, {
+      uid: scope.uid,
+      generation: scope.generation,
+      kind,
+      changes: Object.entries(records[kind]).map(([id, data]) => ({ type: 'added', id, data })),
+      metadata: { fromCache: false, hasPendingWrites: false },
+    }).projection;
+  }
+  return { scope, projection, recovery };
+}
+
+function fakeTransport(overrides = {}) {
+  const snapshots = new Map();
+  const transport = {
+    capabilities: { immutableSnapshots: true },
+    putSnapshot: vi.fn(async envelope => {
+      const existing = snapshots.get(envelope.backupId);
+      if (existing && existing.contentHash !== envelope.contentHash) {
+        return { accepted: false, status: 409 };
+      }
+      if (!existing) snapshots.set(envelope.backupId, structuredClone(envelope));
+      return { accepted: true, backupId: envelope.backupId, contentHash: envelope.contentHash };
+    }),
+    getSnapshot: vi.fn(async backupId => {
+      return structuredClone(snapshots.get(backupId) || null);
+    }),
+    snapshots,
+    ...overrides,
+  };
+  return transport;
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('manual independent Cloudflare snapshots', () => {
+  it('two_devices_distinct_immutable_backups', async () => {
+    const first = fixture(baseScope);
+    const second = fixture({ uid: 'uid-b', generation: 'generation-b', epoch: 4 });
+    const transport = fakeTransport();
+
+    const a = await syncCloudflareNow({ ...first, transport });
+    const b = await syncCloudflareNow({ ...second, transport });
+
+    expect(a.state).toBe('verified');
+    expect(b.state).toBe('verified');
+    expect(a.backupId).not.toBe(b.backupId);
+    expect(transport.snapshots.size).toBe(2);
+    expect([...transport.snapshots.values()].map(item => item.scope.uid).sort()).toEqual(['uid-a', 'uid-b']);
+  });
+
+  it('requires_explicit_immutable_transport_capability', async () => {
+    const transport = fakeTransport();
+    transport.capabilities.immutableSnapshots = false;
+    const result = await syncCloudflareNow({ ...fixture(), transport });
+    expect(result.state).toBe('blocked');
+    expect(result.detail).toMatch(/JSON/);
+    expect(transport.putSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('eventual_read_not_false_success', async () => {
+    const transport = fakeTransport({ getSnapshot: vi.fn(async () => null) });
+    const result = await syncCloudflareNow({ ...fixture(), transport });
+    expect(result.state).toBe('uploaded_unverified');
+    expect(result.detail).toMatch(/leitura|verifica|diverg/i);
+  });
+
+  it('divergent_remote_preserved', async () => {
+    let uploaded;
+    let reads = 0;
+    const transport = fakeTransport({
+      putSnapshot: vi.fn(async envelope => {
+        uploaded = structuredClone(envelope);
+        return { accepted: true, backupId: envelope.backupId, contentHash: envelope.contentHash };
+      }),
+      getSnapshot: vi.fn(async () => {
+        reads += 1;
+        return reads === 1 ? null : { format: 'estudo-organizado.backup', backupId: 'older-snapshot' };
+      }),
+    });
+    const result = await syncCloudflareNow({ ...fixture(), transport });
+    expect(result.state).toBe('uploaded_unverified');
+    expect(result.detail).toMatch(/diverg/i);
+    expect(transport.putSnapshot).toHaveBeenCalledTimes(1);
+    expect(uploaded.backupId).toBe(result.backupId);
+  });
+
+  it('partial_refused', async () => {
+    const partial = createProjection({ scope: baseScope, expectedKinds: KINDS });
+    const transport = fakeTransport();
+    const result = await syncCloudflareNow({
+      ...fixture(), projection: partial, transport,
+    });
+    expect(result.state).toBe('blocked');
+    expect(transport.putSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('double_click_dedup', async () => {
+    let release;
+    const transport = fakeTransport({
+      putSnapshot: vi.fn(() => new Promise(resolve => { release = resolve; })),
+    });
+    const input = { ...fixture(), transport };
+    const first = syncCloudflareNow(input);
+    const second = syncCloudflareNow(input);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(transport.putSnapshot).toHaveBeenCalledTimes(1);
+    release({ accepted: true, backupId: transport.putSnapshot.mock.calls[0][0].backupId,
+      contentHash: transport.putSnapshot.mock.calls[0][0].contentHash });
+    expect(await first).toEqual(await second);
+  });
+
+  it('401_429_no_retry_storm', async () => {
+    for (const [status, expected] of [[401, 'error'], [429, 'blocked']]) {
+      const putSnapshot = vi.fn(async () => ({ accepted: false, status }));
+      const result = await syncCloudflareNow({ ...fixture(), transport: fakeTransport({ putSnapshot }) });
+      expect(result.state).toBe(expected);
+      expect(putSnapshot).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('401_429_during_verification_are_not_success', async () => {
+    for (const [status, expected] of [[401, 'error'], [429, 'blocked']]) {
+      const getSnapshot = vi.fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ status });
+      const result = await syncCloudflareNow({
+        ...fixture(), transport: fakeTransport({ getSnapshot }),
+      });
+      expect(result.state).toBe(expected);
+      expect(result.backupId).toBeTruthy();
+      expect(getSnapshot).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it('tampered_payload_rejected', async () => {
+    const getSnapshot = vi.fn().mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ format: 'estudo-organizado.backup' });
+    const transport = fakeTransport({ getSnapshot });
+    const result = await syncCloudflareNow({ ...fixture(), transport });
+    expect(result.state).toBe('uploaded_unverified');
+    expect(result.detail).toMatch(/integridade|diverg/i);
+  });
+
+  it('no_restore_or_firestore_write_on_click', async () => {
+    const restore = vi.fn();
+    const firestoreWrite = vi.fn();
+    const transport = fakeTransport();
+    const result = await syncCloudflareNow({ ...fixture(), transport, restore, firestoreWrite });
+    expect(result.state).toBe('verified');
+    expect(restore).not.toHaveBeenCalled();
+    expect(firestoreWrite).not.toHaveBeenCalled();
+    expect(transport.putSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it('no_secret_in_logs', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const result = await syncCloudflareNow({
+      ...fixture(),
+      transport: fakeTransport({ putSnapshot: async () => { throw new Error('Bearer private-token'); } }),
+    });
+    expect(result.state).toBe('error');
+    expect(log).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('same_id_different_hash_rejected', async () => {
+    const uuid = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValue('fixed-backup-id');
+    const transport = fakeTransport();
+    const original = fixture();
+    const first = await syncCloudflareNow({ ...original, transport });
+    const changedState = createBaseState({ schemaVersion: 12, eventos: [{ id: 'different', titulo: 'Outro' }] });
+    const changed = fixture(baseScope, changedState);
+    const second = await syncCloudflareNow({ ...changed, transport });
+    expect(uuid).toHaveBeenCalled();
+    expect(first.backupId).toBe('fixed-backup-id');
+    expect(second.state).toBe('blocked');
+    expect(second.detail).toMatch(/hash|diverg|imut/i);
+    expect(transport.snapshots.get(first.backupId).data.eventos).toEqual([]);
+  });
+});

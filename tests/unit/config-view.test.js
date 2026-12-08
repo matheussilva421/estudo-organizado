@@ -9,6 +9,7 @@ describe('views/config-view.js', () => {
   let firestoreSync;
   let cloudSync;
   let driveSync;
+  let manualSyncModule;
   let simpleBackup;
   let simpleAdapter;
   let adapterCurrentFingerprint;
@@ -91,6 +92,10 @@ describe('views/config-view.js', () => {
       previewDriveRestore: vi.fn(() => Promise.resolve({ eventos: [{ id: 'drive_remote' }], config: {} })),
       pullFromDrive: vi.fn(),
     };
+    manualSyncModule = {
+      isSimpleManualFirestoreInstalled: vi.fn(() => false),
+      isSimpleManualCloudflareInstalled: vi.fn(() => false),
+    };
     simpleAdapter = {
       readSnapshot: vi.fn(() => ({
         projection: {},
@@ -159,6 +164,7 @@ describe('views/config-view.js', () => {
     vi.doMock('../../src/js/components.js?v=8.37', () => componentsModule);
     vi.doMock('../../src/js/sync/sync-center.js?v=8.37', () => syncCenter);
     vi.doMock('../../src/js/sync/firestore-sync-engine.js?v=8.37', () => firestoreSync);
+    vi.doMock('../../src/js/sync/manual-sync.js?v=8.37', () => manualSyncModule);
     vi.doMock('../../src/js/cloud-sync.js?v=8.37', () => cloudSync);
     vi.doMock('../../src/js/drive-sync.js?v=8.37', () => driveSync);
     vi.doMock('../../src/js/sync/simple/backup.js?v=8.37', () => simpleBackup);
@@ -620,6 +626,17 @@ describe('views/config-view.js', () => {
 
       expect(el.innerHTML).toContain('Sincronizar agora');
       expect(el.innerHTML).toContain('data-action="manual-sync-all"');
+    });
+
+    it('shows the independent Cloudflare action only when its simple adapter is installed', () => {
+      manualSyncModule.isSimpleManualCloudflareInstalled.mockReturnValue(true);
+      const el = document.createElement('div');
+
+      configView.renderConfig(el);
+
+      expect(el.innerHTML).toContain('data-action="simple-cloudflare-backup"');
+      expect(el.innerHTML).toContain('Sincronizar Cloudflare');
+      expect(el.innerHTML).toContain('Backup independente');
     });
 
     it('shows manual-mode labels in the Data card', () => {

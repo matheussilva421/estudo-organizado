@@ -9,6 +9,7 @@ describe('manual-sync orchestrator', () => {
   let firestoreSync;
   let cloudSync;
   let driveSync;
+  let simpleCloudflare;
 
   async function loadOrchestrator() {
     vi.resetModules();
@@ -29,12 +30,16 @@ describe('manual-sync orchestrator', () => {
     cloudSync = {
       forceCloudflareSync: vi.fn(() => Promise.resolve()),
     };
+    simpleCloudflare = {
+      createSimpleManualCloudflareAdapter: vi.fn(),
+    };
     driveSync = {
       syncWithDrive: vi.fn(() => Promise.resolve()),
     };
     vi.doMock('../../src/js/store.js?v=8.37', () => storeModule);
     vi.doMock('../../src/js/sync/firestore-sync-engine.js?v=8.37', () => firestoreSync);
     vi.doMock('../../src/js/cloud-sync.js?v=8.37', () => cloudSync);
+    vi.doMock('../../src/js/sync/simple/cloudflare.js?v=8.37', () => simpleCloudflare);
     vi.doMock('../../src/js/drive-sync.js?v=8.37', () => driveSync);
     return import('../../src/js/sync/manual-sync.js');
   }
@@ -55,6 +60,23 @@ describe('manual-sync orchestrator', () => {
     expect(firestoreSync.syncFirestoreNow).not.toHaveBeenCalled();
     expect(cloudSync.forceCloudflareSync).not.toHaveBeenCalled();
     expect(driveSync.syncWithDrive).not.toHaveBeenCalled();
+  });
+
+  it('installs an opt-in Cloudflare snapshot action without invoking the legacy sync', async () => {
+    const mod = await loadOrchestrator();
+    const adapter = Object.assign(vi.fn(async () => ({ state: 'verified', backupId: 'snapshot-1' })), {
+      isReady: vi.fn(() => true),
+    });
+    simpleCloudflare.createSimpleManualCloudflareAdapter.mockReturnValue(adapter);
+
+    expect(mod.isSimpleManualCloudflareInstalled()).toBe(false);
+    const dispose = mod.installSimpleManualCloudflare({ session: { mode: 'simple' } });
+    expect(mod.isSimpleManualCloudflareInstalled()).toBe(true);
+    await expect(mod.syncCloudflareManually()).resolves.toMatchObject({ state: 'verified' });
+    expect(adapter).toHaveBeenCalledTimes(1);
+    expect(cloudSync.forceCloudflareSync).not.toHaveBeenCalled();
+    dispose();
+    expect(mod.isSimpleManualCloudflareInstalled()).toBe(false);
   });
 
   it('returns "offline" when navigator is offline', async () => {
@@ -349,6 +371,12 @@ describe('runManualSync action handler', () => {
         })
       ),
       isManualSyncRunning: vi.fn(() => false),
+      syncFirestoreManually: vi.fn(),
+      isSimpleManualCloudflareInstalled: vi.fn(() => true),
+      syncCloudflareManually: vi.fn(async () => ({
+        state: 'uploaded_unverified',
+        detail: 'O envio foi aceito; a leitura ainda não confirmou o snapshot.',
+      })),
     };
 
     vi.doMock('../../src/js/ui/actions/dispatcher.js', () => ({ registerAction }));
@@ -419,6 +447,18 @@ describe('runManualSync action handler', () => {
     const names = registerAction.mock.calls.map((c) => c[0]);
     expect(names).toContain('sync-now');
     expect(names).toContain('manual-sync-all');
+  });
+
+  it('registers a dedicated Cloudflare backup action with accepted-but-unverified feedback', async () => {
+    const callback = registerAction.mock.calls.find(call => call[0] === 'simple-cloudflare-backup')?.[1];
+    expect(callback).toBeTypeOf('function');
+    const result = await callback();
+    expect(manualSync.syncCloudflareManually).toHaveBeenCalledTimes(1);
+    expect(manualSync.syncAllChannels).not.toHaveBeenCalled();
+    expect(manualSync.syncFirestoreManually).not.toHaveBeenCalled();
+    expect(result.state).toBe('uploaded_unverified');
+    expect(appModule.showToast).toHaveBeenCalledWith(expect.stringMatching(/aceito|verifica/i), 'info');
+    expect(componentsModule.renderCurrentView).toHaveBeenCalled();
   });
 
   it('shows offline toast when offline', async () => {

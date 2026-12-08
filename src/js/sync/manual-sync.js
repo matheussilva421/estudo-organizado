@@ -26,11 +26,13 @@ import { forceCloudflareSync } from '../cloud-sync.js?v=8.37';
 import { syncWithDrive } from '../drive-sync.js?v=8.37';
 import { summarizeSyncConflict } from './sync-history.js?v=8.37';
 import { createSimpleManualFirestoreAdapter } from './simple/manual-firestore.js?v=8.37';
+import { createSimpleManualCloudflareAdapter } from './simple/cloudflare.js?v=8.37';
 
 export const SYNC_CHANNELS = ['firestore', 'cloudflare', 'drive'];
 
 let inFlight = null;
 let simpleFirestoreAdapter = null;
+let simpleCloudflareAdapter = null;
 
 /**
  * T14 harness adapter: install with { session, repository, projection } after
@@ -54,6 +56,25 @@ export function isSimpleManualFirestoreInstalled() {
 export function syncFirestoreManually(options = {}) {
   if (!simpleFirestoreAdapter) return null;
   return simpleFirestoreAdapter(options);
+}
+
+/** Installs the independent immutable backup path for the isolated simple runtime. */
+export function installSimpleManualCloudflare(context) {
+  const adapter = createSimpleManualCloudflareAdapter(context);
+  simpleCloudflareAdapter = adapter;
+  return () => {
+    if (simpleCloudflareAdapter === adapter) simpleCloudflareAdapter = null;
+  };
+}
+
+export function isSimpleManualCloudflareInstalled() {
+  try { return simpleCloudflareAdapter?.isReady() === true; }
+  catch { return false; }
+}
+
+export function syncCloudflareManually(options = {}) {
+  if (!simpleCloudflareAdapter) return null;
+  return simpleCloudflareAdapter(options);
 }
 
 function emitStatus(status, payload = {}) {
