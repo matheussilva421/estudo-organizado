@@ -9,6 +9,21 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == uid;
     }
 
+    // Before a cutover control is provisioned, retain the existing legacy
+    // behavior. Once provisioned, only its monotonic legacy state may write
+    // through the old client routes.
+    function legacyWritesEnabled(uid) {
+      let path = /databases/$(database)/documents/users/$(uid)/v1SimpleControl/current;
+      let control = get(path);
+      return !exists(path) || (
+        control.data.schemaVersion is int
+        && control.data.schemaVersion == 1
+        && control.data.generationId is string
+        && control.data.generationId.matches('[A-Za-z0-9][A-Za-z0-9_-]{0,127}')
+        && control.data.state == 'legacy'
+      );
+    }
+
     function validRetaFinalCapabilities(capabilities) {
       return capabilities is map
         && capabilities.keys().hasOnly(['schema', 'granularMerge', 'guards'])
@@ -469,22 +484,26 @@ service cloud.firestore {
     match /users/{uid}/snapshots/{snapshotId} {
       allow read: if owns(uid);
       allow create: if owns(uid) && snapshotId == 'main'
+        && legacyWritesEnabled(uid)
         && validSnapshot() && validRetaFinalSnapshotCreate();
       allow update: if owns(uid) && snapshotId == 'main'
+        && legacyWritesEnabled(uid)
         && validSnapshot() && validRetaFinalSnapshotUpdate();
       allow delete: if false;
     }
 
     match /users/{uid}/syncMeta/{metaId} {
       allow read: if owns(uid) && metaId == 'reta-final-guard';
-      allow create, update: if owns(uid) && metaId == 'reta-final-guard' && validRetaFinalGuard();
+      allow create, update: if owns(uid) && metaId == 'reta-final-guard'
+        && legacyWritesEnabled(uid) && validRetaFinalGuard();
       allow delete: if false;
     }
 
     match /users/{uid}/entities/{entityId} {
       allow read: if owns(uid);
-      allow create: if owns(uid) && validEntityDoc();
-      allow update: if owns(uid) && validEntityDoc() && immutableEntityIdentity()
+      allow create: if owns(uid) && legacyWritesEnabled(uid) && validEntityDoc();
+      allow update: if owns(uid) && legacyWritesEnabled(uid)
+        && validEntityDoc() && immutableEntityIdentity()
         && (
           request.resource.data.revision > resource.data.revision
           || (
@@ -559,9 +578,11 @@ service cloud.firestore {
       match /{c}/{id} {
         allow read: if owns(uid) && knownCollection(c) && active();
         allow create: if owns(uid) && knownCollection(c) && active()
+          && legacyWritesEnabled(uid)
           && validEntity(request.resource.data, c, id) && request.resource.data.baseRevision == 0
           && freshReceipt(request.resource.data);
         allow update: if owns(uid) && knownCollection(c) && active()
+          && legacyWritesEnabled(uid)
           && validEntity(request.resource.data, c, id) && resource.data.deleted == false
           && request.resource.data.baseRevision == resource.data.revision
           && !request.resource.data.diff(resource.data).affectedKeys().hasAny(
@@ -570,7 +591,8 @@ service cloud.firestore {
       }
       match /operations/{op} {
         allow read: if owns(uid) && active();
-        allow create: if owns(uid) && active() && request.resource.data.opId == op && token(op)
+        allow create: if owns(uid) && active() && legacyWritesEnabled(uid)
+          && request.resource.data.opId == op && token(op)
           && typeMatches(request.resource.data.collection, request.resource.data.entityType)
           && entityAdvanced(request.resource.data);
       }
@@ -588,6 +610,7 @@ service cloud.firestore {
         return data is map
           && data.keys().hasOnly(['schemaVersion', 'generationId', 'state'])
           && data.keys().hasAll(['schemaVersion', 'generationId', 'state'])
+          && data.schemaVersion is int
           && data.schemaVersion == 1
           && data.generationId is string
           && data.generationId.matches('[A-Za-z0-9][A-Za-z0-9_-]{0,127}')
@@ -609,7 +632,11 @@ service cloud.firestore {
       function activeSimpleGeneration() {
         let control = /databases/$(database)/documents/users/$(uid)/v1SimpleControl/current;
         return owns(uid) && exists(control)
+          && get(control).data.schemaVersion is int
           && get(control).data.schemaVersion == 1
+          && get(control).data.generationId is string
+          && get(control).data.generationId.matches('[A-Za-z0-9][A-Za-z0-9_-]{0,127}')
+          && get(control).data.state in ['legacy', 'maintenance', 'simple']
           && get(control).data.generationId == generation
           && get(control).data.state == 'simple';
       }
