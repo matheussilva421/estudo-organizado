@@ -184,10 +184,9 @@ describe('manual independent Cloudflare snapshots', () => {
       editais: [createEdital({ id: 'incomplete-case-edital', nome: 'Caso concorrente' })],
     });
     const complete = fixture(baseScope, uniqueState);
-    const incomplete = {
-      ...complete,
-      projection: createProjection({ scope: baseScope, expectedKinds: KINDS }),
-    };
+    const incompleteProjection = structuredClone(complete.projection);
+    for (const kind of KINDS) incompleteProjection.serverSeen[kind] = false;
+    const incomplete = { ...complete, projection: incompleteProjection };
 
     const first = syncCloudflareNow({ ...complete, transport });
     const second = syncCloudflareNow({ ...incomplete, transport });
