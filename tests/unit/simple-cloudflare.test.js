@@ -122,6 +122,53 @@ describe('manual independent Cloudflare snapshots', () => {
     expect(await first).toEqual(await second);
   });
 
+  it('newer_snapshot_during_flight_uploads_after_previous', async () => {
+    let releaseFirst;
+    let calls = 0;
+    const transport = fakeTransport({
+      putSnapshot: vi.fn(envelope => {
+        calls += 1;
+        if (calls === 1) {
+          return new Promise(resolve => {
+            releaseFirst = () => {
+              transport.snapshots.set(envelope.backupId, structuredClone(envelope));
+              resolve({
+                accepted: true,
+                backupId: envelope.backupId,
+                contentHash: envelope.contentHash,
+              });
+            };
+          });
+        }
+        transport.snapshots.set(envelope.backupId, structuredClone(envelope));
+        return Promise.resolve({
+          accepted: true,
+          backupId: envelope.backupId,
+          contentHash: envelope.contentHash,
+        });
+      }),
+    });
+    const firstInput = fixture(baseScope);
+    const secondState = createBaseState({
+      schemaVersion: 12,
+      eventos: [{ id: 'newer-event', titulo: 'Versão B' }],
+    });
+    const secondInput = fixture(baseScope, secondState);
+
+    const first = syncCloudflareNow({ ...firstInput, transport });
+    const second = syncCloudflareNow({ ...secondInput, transport });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(transport.putSnapshot).toHaveBeenCalledTimes(1);
+    releaseFirst();
+    const [firstResult, secondResult] = await Promise.all([first, second]);
+
+    expect(transport.putSnapshot).toHaveBeenCalledTimes(2);
+    expect(firstResult.state).toBe('verified');
+    expect(secondResult.state).toBe('verified');
+    expect(secondResult.backupId).not.toBe(firstResult.backupId);
+    expect([...transport.snapshots.values()]).toHaveLength(2);
+  });
+
   it('401_429_no_retry_storm', async () => {
     for (const [status, expected] of [[401, 'error'], [429, 'blocked']]) {
       const putSnapshot = vi.fn(async () => ({ accepted: false, status }));

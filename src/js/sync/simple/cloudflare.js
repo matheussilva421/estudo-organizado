@@ -1,6 +1,8 @@
 import { buildBackupEnvelope, validateBackupEnvelope } from './backup.js';
+import { sha256Utf8 } from '../v1-next/sha256.js';
 
 const inFlight = new Map();
+const tails = new Map();
 const LOCAL_BACKUP_HINT = ' Use Exportar local para guardar também uma cópia JSON.';
 
 function result(state, detail, backupId) {
@@ -17,6 +19,17 @@ function normalizeScope(scope) {
 
 function scopeKey(scope) {
   return JSON.stringify([scope.uid, scope.generation, String(scope.epoch)]);
+}
+
+function snapshotSignature(projection, recovery) {
+  try {
+    return sha256Utf8(JSON.stringify({
+      projection: projection?.data ?? null,
+      recovery: recovery?.state ?? recovery?.data ?? recovery ?? null,
+    }));
+  } catch {
+    return `unhashed-${Date.now()}-${Math.random()}`;
+  }
 }
 
 function statusOf(value) {
@@ -167,14 +180,21 @@ async function uploadSnapshot({ scope, projection, recovery, transport, signal, 
 export function syncCloudflareNow({ scope, projection, recovery, transport, signal, timeoutMs = 15_000 } = {}) {
   const normalized = normalizeScope(scope);
   if (!normalized) return Promise.resolve(result('blocked', `Sessão sem escopo válido.${LOCAL_BACKUP_HINT}`));
-  const key = scopeKey(normalized);
+  const scopeId = scopeKey(normalized);
+  const key = `${scopeId}\u0000${snapshotSignature(projection, recovery)}`;
   if (inFlight.has(key)) return inFlight.get(key);
-  const promise = uploadSnapshot({ scope: normalized, projection, recovery, transport, signal, timeoutMs })
+  const previous = tails.get(scopeId) || Promise.resolve();
+  const promise = previous.catch(() => {}).then(() =>
+    uploadSnapshot({ scope: normalized, projection, recovery, transport, signal, timeoutMs }))
     .catch(error => failureResult(error, false))
-    .finally(() => {
-      if (inFlight.get(key) === promise) inFlight.delete(key);
-    });
+  ;
   inFlight.set(key, promise);
+  tails.set(scopeId, promise);
+  const cleanup = () => {
+      if (inFlight.get(key) === promise) inFlight.delete(key);
+      if (tails.get(scopeId) === promise) tails.delete(scopeId);
+  };
+  promise.then(cleanup, cleanup);
   return promise;
 }
 
