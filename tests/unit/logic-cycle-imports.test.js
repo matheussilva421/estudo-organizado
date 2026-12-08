@@ -143,6 +143,13 @@ describe('No cross-imports (circular dependency prevention)', () => {
     expect([...source.matchAll(/^import\s/gm)]).toHaveLength(0);
   });
 
+  it('reta-final-id.js imports only the synchronous hash primitive', () => {
+    const source = read('src/js/logic/reta-final-id.js');
+    const imports = [...source.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
+
+    expect(imports).toEqual(['../sync/v1-next/sha256.js']);
+  });
+
   it('reta-final-schema.js is pure (no imports or browser/storage globals)', () => {
     const source = read('src/js/logic/reta-final-schema.js');
     expect([...source.matchAll(/^import\s/gm)]).toHaveLength(0);
@@ -180,7 +187,7 @@ describe('No cross-imports (circular dependency prevention)', () => {
     // Schema, schedule, eventos e catalog também são puros (guardados acima).
     for (const spec of imports) {
       expect(spec).toMatch(
-        /(store\.js|utils\.js|reta-final-core\.js|reta-final-schema\.js|reta-final-schedule\.js|reta-final-events\.js|reta-final-catalog\.js|registro-sessao\/session-topics\.js)(\?v=[\d.]+)?$/
+        /(store\.js|utils\.js|reta-final-core\.js|reta-final-id\.js|reta-final-schema\.js|reta-final-schedule\.js|reta-final-events\.js|reta-final-catalog\.js|registro-sessao\/session-topics\.js)(\?v=[\d.]+)?$/
       );
     }
   });

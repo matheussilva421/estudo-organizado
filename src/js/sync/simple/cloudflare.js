@@ -84,7 +84,7 @@ function callTransport(transport, method, args, { signal, deadline }) {
 
   return new Promise((resolve, reject) => {
     let settled = false;
-    const controller = new AbortController();
+    const controller = new globalThis.AbortController();
     const finish = (callback, value) => {
       if (settled) return;
       settled = true;

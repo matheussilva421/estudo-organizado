@@ -20,13 +20,13 @@ import { applyTopicosToEvent, buildTopicosFromRetaFinalBloco } from '../registro
 export { resolveRetaFinalCatalog } from './reta-final-catalog.js';
 import {
   buildRetaFinalEventTitle,
-  deriveRetaFinalEventId,
   matchRetaFinalToEditais,
   normalizeNameKey,
   reconcileRetaFinalWithEvents,
   rolloverRetaFinalBlocks,
   validateRetaFinalPayload
 } from './reta-final-core.js';
+import { deriveRetaFinalEventId } from './reta-final-id.js';
 
 function deepClone(value) {
   return JSON.parse(JSON.stringify(value));

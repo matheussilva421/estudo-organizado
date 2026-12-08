@@ -57,7 +57,7 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', async () => {
     try {
       const hadServiceWorkerController = Boolean(navigator.serviceWorker.controller);
-      let registration;
+      let reg;
       let updateAccepted = false;
       let reloadRequested = false;
       let reloadStarted = false;
@@ -116,13 +116,13 @@ if ('serviceWorker' in navigator) {
       };
 
       const promoteWaitingWorker = () => {
-        if (registration?.waiting) registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+        if (reg?.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
       };
 
       function evaluateUpdate() {
         const state = readState();
         if (!canActivateUpdate(state)) {
-          if (updateAccepted || registration?.waiting || reloadRequested) {
+          if (updateAccepted || reg?.waiting || reloadRequested) {
             showBanner(updateAccepted
               ? `Atualização adiada enquanto ${getUnsafeReason(state)}. Ela será aplicada quando for seguro.`
               : `Nova versão disponível. Atualização segura quando ${getUnsafeReason(state)}.`,
@@ -131,7 +131,7 @@ if ('serviceWorker' in navigator) {
           return;
         }
 
-        if (updateAccepted && registration?.waiting) {
+        if (updateAccepted && reg?.waiting) {
           promoteWaitingWorker();
           showBanner('Atualização segura. Aplicando a nova versão…');
           return;
@@ -145,7 +145,7 @@ if ('serviceWorker' in navigator) {
       function scheduleEvaluation() {
         if (evaluationQueued) return;
         evaluationQueued = true;
-        queueMicrotask(() => {
+        Promise.resolve().then(() => {
           evaluationQueued = false;
           evaluateUpdate();
         });
@@ -164,9 +164,9 @@ if ('serviceWorker' in navigator) {
         evaluateUpdate();
       });
 
-      registration = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
-      if (!registration) return;
-      console.log('SW Registrado com escopo:', registration.scope);
+      reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+      if (!reg) return;
+      console.log('SW Registrado com escopo:', reg.scope);
 
       const handleWaitingWorkerReady = () => {
         if (!hadServiceWorkerController) return;
@@ -174,10 +174,10 @@ if ('serviceWorker' in navigator) {
         evaluateUpdate();
       };
 
-      if (registration.waiting) handleWaitingWorkerReady();
-      if (typeof registration.addEventListener === 'function') {
-        registration.addEventListener('updatefound', () => {
-          const newWorker = registration.installing;
+      if (reg.waiting) handleWaitingWorkerReady();
+      if (typeof reg.addEventListener === 'function') {
+        reg.addEventListener('updatefound', () => {
+          const newWorker = reg.installing;
           if (!newWorker) return;
           newWorker.addEventListener('statechange', () => {
             if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
@@ -188,7 +188,7 @@ if ('serviceWorker' in navigator) {
       }
 
       const checkForUpdate = () => {
-        if (typeof registration.update === 'function') registration.update().catch(() => {});
+        if (typeof reg.update === 'function') reg.update().catch(() => {});
       };
       checkForUpdate();
 
@@ -216,9 +216,6 @@ if ('serviceWorker' in navigator) {
         'input', 'change', 'click',
       ]) document.addEventListener(eventName, scheduleEvaluation, true);
 
-      window.__ESTUDO_SW_UPDATE_STATE_CHANGED__ = () => {
-        window.dispatchEvent(new Event('estudo:sw-update-statechange'));
-      };
     } catch (err) {
       console.error('Erro no registro do SW:', err);
     }

@@ -1,4 +1,4 @@
-const APP_VERSION = '10.67';
+const APP_VERSION = '10.68';
 const CACHE_NAME = `estudo-organizado-v${APP_VERSION}`;
 
 const ASSET_PATHS = [
@@ -77,6 +77,7 @@ const ASSET_PATHS = [
   './js/logic/reta-final-commands.js',
   './js/logic/reta-final-catalog.js',
   './js/logic/reta-final-events.js',
+  './js/logic/reta-final-id.js',
   './js/logic/reta-final-history.js',
   './js/logic/reta-final-priority.js',
   './js/logic/reta-final-redistribution.js',

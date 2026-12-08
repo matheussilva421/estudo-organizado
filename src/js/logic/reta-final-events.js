@@ -1,9 +1,8 @@
 // =============================================
 // RETA FINAL — REBUILD PURO DE EVENTOS AUTOMÁTICOS
 // Consome blocos já projetados pelo wrapper. Não lê estado, catálogo, relógio,
-// DOM, rede ou store; identidade é fornecida pelo chamador ou derivada do plano.
+// DOM, rede ou store; identidade é fornecida pelo chamador.
 // =============================================
-import { deriveRetaFinalEventId } from './reta-final-core.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -206,18 +205,17 @@ export function rebuildRetaFinalAutoEvents(plan, events, { today, makeId, makeEv
   const created = [];
   for (const block of blocks) {
     if (!isSchedulable(block, today) || retainedBlockIds.has(block.id)) continue;
-    if (!plan?.planId && typeof makeId !== 'function') {
+    if ((plan?.planId && typeof makeEventId !== 'function') ||
+      (!plan?.planId && typeof makeId !== 'function')) {
       diagnostics.skipped.push({
         blocoId: block.id,
-        reason: 'make_id_ausente'
+        reason: plan?.planId ? 'make_event_id_ausente' : 'make_id_ausente'
       });
       continue;
     }
 
     const id = plan?.planId
-      ? (typeof makeEventId === 'function'
-        ? makeEventId(plan, block)
-        : deriveRetaFinalEventId({ planId: plan.planId, blockId: block.id }))
+      ? makeEventId(plan, block)
       : `autorf_${makeId()}`;
     if (typeof id !== 'string' || !id) {
       diagnostics.skipped.push({

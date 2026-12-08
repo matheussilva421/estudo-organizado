@@ -26,6 +26,7 @@ import {
   buildRetaFinalEventTitle,
   reconcileRetaFinalWithEvents,
 } from "../logic/reta-final-core.js";
+import { deriveRetaFinalEventId } from "../logic/reta-final-id.js";
 import { createRetaFinalCheckpoint } from "../logic/reta-final-history.js";
 import { validateRetaFinalV2 } from "../logic/reta-final-schema.js";
 import { mergeRetaFinalPlans } from "../logic/reta-final-merge.js";
@@ -367,6 +368,12 @@ function buildCommittedSnapshot(sourceState, draft, context) {
     {
       today: context.today,
       makeId: () => createEventId(context, usedEventIds),
+      makeEventId: nextPlan.planId
+        ? (_plan, block) => deriveRetaFinalEventId({
+            planId: nextPlan.planId,
+            blockId: block.id,
+          })
+        : undefined,
       now: context.now,
     },
   );

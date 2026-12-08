@@ -628,7 +628,9 @@ export function saveStateToDB(
       if (typeof document !== 'undefined') {
         document.dispatchEvent(new CustomEvent('app:localCommitSettled'));
       }
-    } catch {}
+    } catch {
+      // Lifecycle hooks are advisory; the persisted transaction is authoritative.
+    }
   };
   const localCommitStart = performance.now();
 
@@ -680,7 +682,9 @@ export function saveStateToDB(
     } catch (error) {
       try {
         if (typeof window !== 'undefined') window.__ESTUDO_LOCAL_COMMIT_FAILED__ = true;
-      } catch {}
+      } catch {
+        // The rejection below remains the user-visible failure.
+      }
       releaseLocalCommit();
       rejectOnce(error);
       return;
@@ -779,7 +783,9 @@ export function saveStateToDB(
       releaseLocalCommit();
       try {
         if (typeof window !== 'undefined') window.__ESTUDO_LOCAL_COMMIT_FAILED__ = false;
-      } catch {}
+      } catch {
+        // The completed transaction remains authoritative.
+      }
       if (v1Scope && stateSnapshot) {
         v1BaselineScope = v1Scope;
         v1BaselineState = structuredClone(stateSnapshot);
@@ -819,7 +825,9 @@ export function saveStateToDB(
     transaction.onerror = () => {
       try {
         if (typeof window !== 'undefined') window.__ESTUDO_LOCAL_COMMIT_FAILED__ = true;
-      } catch {}
+      } catch {
+        // The transaction error below remains the user-visible failure.
+      }
       releaseLocalCommit();
       rejectOnce(transaction.error || new Error('Transaction failed'));
     };
@@ -827,7 +835,9 @@ export function saveStateToDB(
     transaction.onabort = () => {
       try {
         if (typeof window !== 'undefined') window.__ESTUDO_LOCAL_COMMIT_FAILED__ = true;
-      } catch {}
+      } catch {
+        // The abort error below remains the user-visible failure.
+      }
       releaseLocalCommit();
       rejectOnce(transaction.error || new Error('Transaction aborted'));
     };

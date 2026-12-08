@@ -2,8 +2,8 @@ import { normalizeStateRecords } from './domain-commands.js';
 import { MAX_RETA_FINAL_BLOCKS, validateRetaFinalPayload } from '../../logic/reta-final-core.js';
 import { validateRetaFinalPortable } from '../../logic/reta-final-portable.js';
 import { sha256Utf8 } from '../v1-next/sha256.js';
-import { deriveRetaFinalEventId } from '../../logic/reta-final-core.js';
-export { deriveRetaFinalEventId } from '../../logic/reta-final-core.js';
+import { deriveRetaFinalEventId } from '../../logic/reta-final-id.js';
+export { deriveRetaFinalEventId } from '../../logic/reta-final-id.js';
 
 const MAX_BATCH_WRITES = 500;
 const MAX_BATCH_BYTES = 9 * 1024 * 1024;
@@ -197,7 +197,7 @@ function makeCommand(scope, generation, intentId, action, writes) {
   return { uid: scope.uid, generation, intentId, action, writes };
 }
 
-function writeBytes(writes) { return new TextEncoder().encode(canonical(writes)).length; }
+function writeBytes(writes) { return new globalThis.TextEncoder().encode(canonical(writes)).length; }
 
 function snapshotData(snapshot) {
   if (typeof snapshot?.data === 'function') return snapshot.data();
