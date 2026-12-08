@@ -268,6 +268,7 @@ describe('simple document repository', () => {
 
       releaseRecovery();
       await expect(Promise.all([submitted, confirmed])).resolves.toBeDefined();
+      await expect(confirmed).resolves.toMatchObject({ status: 'confirmed' });
       expect(waitForPendingWrites).toHaveBeenCalledTimes(1);
     } finally {
       releaseRecovery();
@@ -299,13 +300,107 @@ describe('simple document repository', () => {
     try {
       const confirmed = instance.confirmPending();
       clock.expire();
-      await expect(confirmed).rejects.toThrow('Timed out waiting for active simple submissions.');
+      await expect(confirmed).resolves.toMatchObject({
+        status: 'pending', code: 'SIMPLE_CONFIRM_TIMEOUT',
+      });
       expect(waitForPendingWrites).not.toHaveBeenCalled();
       expect(clock.clearTimeout).toHaveBeenCalledWith(1);
     } finally {
       releaseRecovery();
     }
     await submitted;
+  });
+
+  it('manual_confirmation_does_not_drop_active_rejection', async () => {
+    const backend = memoryFirestore();
+    let releaseRecovery;
+    const recoveryGate = new Promise(resolve => { releaseRecovery = resolve; });
+    const recovery = memoryRecovery();
+    recovery.saveRecoveryDraft = async () => {
+      await recoveryGate;
+      throw Object.assign(new Error('permission denied while preserving intent'), {
+        code: 'permission-denied',
+      });
+    };
+    const waitForPendingWrites = vi.spyOn(backend.sdk, 'waitForPendingWrites');
+    const { instance } = repository({ backend, recovery });
+    const submitted = instance.submit(command());
+    const confirmed = instance.confirmPending();
+
+    releaseRecovery();
+    await expect(submitted).resolves.toMatchObject({ status: 'rejected' });
+    await expect(confirmed).resolves.toMatchObject({
+      status: 'rejected', error: { code: 'permission-denied' },
+    });
+    expect(waitForPendingWrites).not.toHaveBeenCalled();
+  });
+
+  it('manual_confirmation_prioritizes_rejection_over_another_pending_submit', async () => {
+    const backend = memoryFirestore();
+    backend.sdk.setDoc = async () => {
+      throw Object.assign(new Error('network unavailable'), { code: 'unavailable' });
+    };
+    let releaseRecovery;
+    const recoveryGate = new Promise(resolve => { releaseRecovery = resolve; });
+    const recovery = memoryRecovery();
+    recovery.saveRecoveryDraft = async intent => {
+      await recoveryGate;
+      if (intent.intentId === 'intent-rejected') {
+        throw Object.assign(new Error('permission denied'), { code: 'permission-denied' });
+      }
+    };
+    const waitForPendingWrites = vi.spyOn(backend.sdk, 'waitForPendingWrites');
+    const { instance } = repository({ backend, recovery });
+    const pending = instance.submit(command({ intentId: 'intent-pending' }));
+    const rejected = instance.submit(command({ intentId: 'intent-rejected' }));
+    const confirmed = instance.confirmPending();
+
+    releaseRecovery();
+    await expect(Promise.all([pending, rejected])).resolves.toMatchObject([
+      { status: 'unknown' }, { status: 'rejected' },
+    ]);
+    await expect(confirmed).resolves.toMatchObject({ status: 'rejected' });
+    expect(waitForPendingWrites).not.toHaveBeenCalled();
+  });
+
+  it('manual_confirmation_does_not_drop_active_unknown_result', async () => {
+    const backend = memoryFirestore();
+    backend.sdk.setDoc = async () => {
+      throw Object.assign(new Error('network unavailable'), { code: 'unavailable' });
+    };
+    const waitForPendingWrites = vi.spyOn(backend.sdk, 'waitForPendingWrites');
+    const { instance } = repository({ backend });
+    const submitted = instance.submit(command());
+    const confirmed = instance.confirmPending();
+
+    await expect(submitted).resolves.toMatchObject({ status: 'unknown' });
+    await expect(confirmed).resolves.toMatchObject({ status: 'pending' });
+    expect(waitForPendingWrites).not.toHaveBeenCalled();
+  });
+
+  it('manual_confirmation_does_not_drop_active_pending_result', async () => {
+    vi.useFakeTimers();
+    let releaseWrite = () => {};
+    let submitted;
+    try {
+      const backend = memoryFirestore();
+      backend.writeGate = new Promise(resolve => { releaseWrite = resolve; });
+      const waitForPendingWrites = vi.spyOn(backend.sdk, 'waitForPendingWrites');
+      const { instance } = repository({ backend, pendingSubmissionsTimeoutMs: 30_000 });
+      submitted = instance.submit(command());
+      await Promise.resolve();
+      await Promise.resolve();
+      const confirmed = instance.confirmPending();
+      await vi.advanceTimersByTimeAsync(15_001);
+
+      await expect(submitted).resolves.toMatchObject({ status: 'pending' });
+      await expect(confirmed).resolves.toMatchObject({ status: 'pending' });
+      expect(waitForPendingWrites).not.toHaveBeenCalled();
+    } finally {
+      releaseWrite();
+      vi.useRealTimers();
+      if (submitted) await submitted;
+    }
   });
 
   it('duplicate_submit_single_intent', async () => {

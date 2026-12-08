@@ -86,6 +86,35 @@ describe('manual Firestore confirmation for simple runtime', () => {
     await expect(syncFirestoreNow(context)).resolves.toMatchObject({ state: 'attention' });
   });
 
+  it('drain_timeout_shows_pending', async () => {
+    const timeout = Object.assign(new Error('submission drain expired'), {
+      code: 'SIMPLE_CONFIRM_TIMEOUT',
+    });
+    const context = setup({ wait: () => Promise.reject(timeout) });
+    await expect(syncFirestoreNow(context)).resolves.toMatchObject({ state: 'pending' });
+  });
+
+  it('active_submit_rejected_shows_attention', async () => {
+    const context = setup({ wait: () => Promise.resolve({
+      state: 'rejected',
+      error: Object.assign(new Error('permission denied'), { code: 'permission-denied' }),
+    }) });
+    await expect(syncFirestoreNow(context)).resolves.toMatchObject({ state: 'attention' });
+  });
+
+  it.each(['pending', 'unknown'])(
+    'active_submit_%s_shows_pending', async status => {
+      const context = setup({ wait: () => Promise.resolve({ status }) });
+      await expect(syncFirestoreNow(context)).resolves.toMatchObject({ state: 'pending' });
+    },
+  );
+
+  it('active_submits_confirmed_then_manual_barrier_confirms', async () => {
+    const context = setup({ wait: () => Promise.resolve({ status: 'confirmed' }) });
+    await expect(syncFirestoreNow(context)).resolves.toMatchObject({ state: 'confirmed' });
+    expect(context.repository.confirmPending).toHaveBeenCalledTimes(1);
+  });
+
   it('uid_change_does_not_leak_ack', async () => {
     const barrier = deferred();
     const context = setup({ wait: () => barrier.promise });

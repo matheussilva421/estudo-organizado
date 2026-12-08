@@ -54,7 +54,7 @@ export function syncFirestoreNow({ session, repository, projection, timeoutMs = 
     wait = Promise.reject(error);
   }
   const barrierOutcome = wait.then(
-    () => ({ confirmed: true }),
+    result => ({ result }),
     error => ({ error }),
   );
   const promise = runAttempt({ session, repository, readProjection, scope, timeoutMs,
@@ -99,7 +99,21 @@ async function runAttempt({ session, repository, readProjection, scope, timeoutM
   if (abortHandler) signal.removeEventListener('abort', abortHandler);
   if (!isCurrent()) return pending();
   if (outcome === 'limited') return pending();
+  const submissionResult = outcome?.result;
+  const submissionStatus = submissionResult?.status ?? submissionResult?.state;
+  if (submissionResult?.code === 'SIMPLE_CONFIRM_TIMEOUT' ||
+    submissionStatus === 'pending' || submissionStatus === 'unknown') {
+    return pending();
+  }
+  if (submissionStatus === 'rejected') {
+    return {
+      state: 'attention',
+      detail: errorDetail(submissionResult.error || { code: 'rejected' }),
+    };
+  }
+  if (submissionResult && submissionStatus !== 'confirmed') return pending();
   if (outcome?.error) {
+    if (outcome.error?.code === 'SIMPLE_CONFIRM_TIMEOUT') return pending();
     const code = String(outcome.error?.code || outcome.error?.message || '').toLowerCase();
     if (code.includes('unavailable') || code.includes('offline') || code.includes('network')) return pending();
     const status = deriveSimpleStatus({

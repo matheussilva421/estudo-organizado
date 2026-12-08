@@ -37,3 +37,11 @@ Executar o E2E completo com Auth/Firestore Emulator no T14, incluindo reload, 10
 - **PASS:** `npm run test:unit -- tests/unit/simple-manual-firestore.test.js tests/unit/simple-repository.test.js tests/unit/simple-status.test.js` — 3 arquivos, 36 testes aprovados.
 - **PASS:** `git diff --check` — sem erros.
 - Nenhum acesso a backend real, push ou deploy. E2E segue não executado, conforme gate T14.
+
+### Round 2/5 — resultados do drain e estado visual
+
+- **RED:** os testes reproduziram timeout do drain como `attention`, e resultados ativos `rejected`, `pending` e `unknown` como `confirmed`; no repositório, o timeout ainda rejeitava e resultados `rejected`/`pending`/`unknown` eram descartados antes da barreira SDK. O teste com write pendente agora libera o deferred em `finally`, evitando contaminar testes seguintes em falhas RED.
+- **GREEN:** `confirmPending()` retorna `{ status: 'pending', code: 'SIMPLE_CONFIRM_TIMEOUT' }` ao atingir o limite sem cancelar writes. Inspeciona todos os resultados do snapshot: rejeição retorna `rejected`; `pending`, `unknown` ou falha incerta retorna `pending`; só estado `confirmed` de todos chega uma vez ao SDK. São aceitos os discriminadores `status` e `state`.
+- O manual exibe timeout/pendência/unknown como `pending`, rejeição como `attention`, e só declara `confirmed` após resultado confirmado e barreira SDK.
+- **PASS:** `npm run test:unit -- tests/unit/simple-repository.test.js tests/unit/simple-manual-firestore.test.js` — última execução: 2 arquivos, 36 testes aprovados (14 manuais + 22 do repositório). A execução imediatamente anterior, antes do teste de prioridade da rejeição, passou 35/35.
+- Sem cancelamento de writes, replay, push, deploy ou backend real.

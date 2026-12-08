@@ -74,6 +74,11 @@ function validateCommand(command, scope) {
 }
 
 function result(status, intentId, extra = {}) { return { status, intentId, ...extra }; }
+function isTimeoutError(error) {
+  const detail = `${error?.code || ''} ${error?.name || ''} ${error?.message || ''}`.toLowerCase();
+  return detail.includes('timeout') || detail.includes('timed out') ||
+    detail.includes('deadline-exceeded');
+}
 function classify(error) {
   const code = `${error?.code || ''} ${error?.message || ''}`.toLowerCase();
   if (['permission-denied', 'invalid-argument', 'failed-precondition', 'not-found', 'does not exist', 'already-exists', 'unauthenticated', 'resource-exhausted'].some(x => code.includes(x))) return 'rejected';
@@ -224,18 +229,56 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
       if (submissions.length > 0) {
         let timeoutId;
         const settled = Promise.allSettled(submissions);
-        const timeout = new Promise((_, reject) => {
-          timeoutId = clock.setTimeout(() => reject(
-            new Error('Timed out waiting for active simple submissions.'),
-          ), Math.max(0, pendingSubmissionsTimeoutMs));
+        const timeout = new Promise(resolve => {
+          timeoutId = clock.setTimeout(() => resolve('timeout'),
+            Math.max(0, pendingSubmissionsTimeoutMs));
         });
         try {
-          await Promise.race([settled, timeout]);
+          const drain = await Promise.race([settled, timeout]);
+          if (drain === 'timeout') {
+            return { status: 'pending', code: 'SIMPLE_CONFIRM_TIMEOUT' };
+          }
+          let pendingSubmission = null;
+          let rejectedSubmission = null;
+          for (const submission of drain) {
+            if (submission.status === 'rejected') {
+              if (isTimeoutError(submission.reason)) {
+                pendingSubmission ||= {
+                  status: 'pending', code: 'SIMPLE_CONFIRM_TIMEOUT', error: submission.reason,
+                };
+                continue;
+              }
+              const status = classify(submission.reason);
+              if (status === 'rejected') {
+                rejectedSubmission ||= { status, error: submission.reason };
+              } else {
+                pendingSubmission ||= { status: 'pending', error: submission.reason };
+              }
+              continue;
+            }
+            const status = submission.value?.status ?? submission.value?.state;
+            if (status === 'rejected') {
+              if (isTimeoutError(submission.value?.error)) {
+                pendingSubmission ||= {
+                  ...submission.value, status: 'pending', code: 'SIMPLE_CONFIRM_TIMEOUT',
+                };
+              } else {
+                rejectedSubmission ||= submission.value;
+              }
+            } else if (status === 'pending' || status === 'unknown') {
+              pendingSubmission ||= { ...submission.value, status: 'pending' };
+            } else if (status !== 'confirmed') {
+              pendingSubmission ||= { status: 'pending' };
+            }
+          }
+          if (rejectedSubmission) return rejectedSubmission;
+          if (pendingSubmission) return pendingSubmission;
         } finally {
           if (timeoutId !== undefined) clock.clearTimeout(timeoutId);
         }
       }
       await sdk.waitForPendingWrites(db);
+      return { status: 'confirmed' };
     },
   };
 }
