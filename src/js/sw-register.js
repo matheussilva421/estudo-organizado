@@ -34,8 +34,8 @@ if ('serviceWorker' in navigator) {
       // Without an explicit lifecycle provider these flags are unknown, not
       // safe. An update must wait for the app to confirm completion.
       localCommitInProgress: app?.localCommitInProgress === true ||
-        window.__ESTUDO_LOCAL_COMMIT_ACTIVE__ === true ? true : undefined,
-      importInProgress: app?.importInProgress === true ? true : undefined,
+        window.__ESTUDO_LOCAL_COMMIT_ACTIVE__ === true,
+      importInProgress: app?.importInProgress === true,
       recoverySafe: app?.recoverySafe === true,
     };
   }
