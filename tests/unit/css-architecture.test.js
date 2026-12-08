@@ -588,9 +588,9 @@ describe('CSS architecture', () => {
       ]
     ].map((file) => read(file)).join('\n');
 
-    expect(html).toContain('css/styles.css?v=10.57');
-    expect(serviceWorker).toContain("APP_VERSION = '10.57'");
-    expect(syncDiagnostic).toContain("DIAGNOSTIC_BUILD_VERSION = '10.57'");
+    expect(html).toContain('css/styles.css?v=10.58');
+    expect(serviceWorker).toContain("APP_VERSION = '10.58'");
+    expect(syncDiagnostic).toContain("DIAGNOSTIC_BUILD_VERSION = '10.58'");
     expect(appSources).not.toMatch(/v=8\.(?:[3-5](?!\d))|APP_VERSION = '8\.(?:[3-5](?!\d))'/);
   });
 
