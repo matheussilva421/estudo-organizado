@@ -651,6 +651,7 @@ export function saveStateToDB(
   if (v1Stores.some((storeName) => !db.objectStoreNames.contains(storeName))) {
     const error = new Error('V1 local stores are unavailable');
     if (emitUserSaveStatus) emitSaveStatus('error', { detail: describeSaveFailure(error) });
+    releaseLocalCommit();
     return Promise.reject(error);
   }
   const stateSnapshot = activeContext ? structuredClone(_stateRef) : null;
@@ -674,6 +675,7 @@ export function saveStateToDB(
     try {
       transaction = db.transaction([STORE_NAME, ...v1Stores], 'readwrite');
     } catch (error) {
+      releaseLocalCommit();
       rejectOnce(error);
       return;
     }
