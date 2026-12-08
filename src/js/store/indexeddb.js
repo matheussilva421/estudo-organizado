@@ -614,6 +614,14 @@ export function saveStateToDB(
     return Promise.reject(error);
   }
 
+  try {
+    if (typeof window !== 'undefined') {
+      window.__ESTUDO_LOCAL_COMMIT_ACTIVE__ = true;
+      if (window.EstudoApp) window.EstudoApp.localCommitInProgress = true;
+    }
+  } catch {
+    // The lifecycle hook is advisory; the IndexedDB transaction remains authoritative.
+  }
   const localCommitStart = performance.now();
 
   if (!_stateRef.config) _stateRef.config = {};
@@ -746,6 +754,12 @@ export function saveStateToDB(
     transaction.oncomplete = () => {
       if (settled) return;
       settled = true;
+      try {
+        if (typeof window !== 'undefined') {
+          window.__ESTUDO_LOCAL_COMMIT_ACTIVE__ = false;
+          if (window.EstudoApp) window.EstudoApp.localCommitInProgress = false;
+        }
+      } catch {}
       if (v1Scope && stateSnapshot) {
         v1BaselineScope = v1Scope;
         v1BaselineState = structuredClone(stateSnapshot);
@@ -783,10 +797,22 @@ export function saveStateToDB(
     };
 
     transaction.onerror = () => {
+      try {
+        if (typeof window !== 'undefined') {
+          window.__ESTUDO_LOCAL_COMMIT_ACTIVE__ = false;
+          if (window.EstudoApp) window.EstudoApp.localCommitInProgress = false;
+        }
+      } catch {}
       rejectOnce(transaction.error || new Error('Transaction failed'));
     };
 
     transaction.onabort = () => {
+      try {
+        if (typeof window !== 'undefined') {
+          window.__ESTUDO_LOCAL_COMMIT_ACTIVE__ = false;
+          if (window.EstudoApp) window.EstudoApp.localCommitInProgress = false;
+        }
+      } catch {}
       rejectOnce(transaction.error || new Error('Transaction aborted'));
     };
 

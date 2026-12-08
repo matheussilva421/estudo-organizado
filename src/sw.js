@@ -1,4 +1,4 @@
-const APP_VERSION = '10.48';
+const APP_VERSION = '10.49';
 const CACHE_NAME = `estudo-organizado-v${APP_VERSION}`;
 
 const ASSET_PATHS = [
@@ -317,11 +317,15 @@ function assetCachePolicy(request) {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return 'passthrough';
   const currentVersion = url.searchParams.get('v') === APP_VERSION;
+  const listedPath = ASSETS.some((asset) => {
+    const listed = new URL(asset, self.location.href);
+    return listed.pathname === url.pathname;
+  });
   const listedCurrentAsset = ASSETS.some((asset) => {
     const listed = new URL(asset, self.location.href);
     return listed.pathname === url.pathname && currentVersion;
   });
-  if (listedCurrentAsset) return 'immutable';
+  if (listedCurrentAsset || (listedPath && !url.search)) return 'immutable';
   if (/\.(?:m?js|css)$/i.test(url.pathname)) return 'revalidate';
   return 'passthrough';
 }

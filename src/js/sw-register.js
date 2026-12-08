@@ -33,7 +33,8 @@ if ('serviceWorker' in navigator) {
       dirtyForm,
       // Without an explicit lifecycle provider these flags are unknown, not
       // safe. An update must wait for the app to confirm completion.
-      localCommitInProgress: app?.saveTimeout === true ? true : undefined,
+      localCommitInProgress: app?.localCommitInProgress === true ||
+        window.__ESTUDO_LOCAL_COMMIT_ACTIVE__ === true ? true : undefined,
       importInProgress: app?.importInProgress === true ? true : undefined,
       recoverySafe: app?.recoverySafe === true,
     };
