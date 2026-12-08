@@ -96,6 +96,24 @@ describe('manual Firestore confirmation for simple runtime', () => {
     await expect(result).resolves.toMatchObject({ state: 'pending' });
   });
 
+  it('new_session_epoch_starts_a_distinct_attempt', async () => {
+    const firstBarrier = deferred();
+    const secondBarrier = deferred();
+    const context = setup({ wait: vi.fn()
+      .mockImplementationOnce(() => firstBarrier.promise)
+      .mockImplementationOnce(() => secondBarrier.promise) });
+    const first = syncFirestoreNow(context);
+    context.scope.epoch += 1;
+    const second = syncFirestoreNow(context);
+
+    expect(second).not.toBe(first);
+    expect(context.repository.confirmPending).toHaveBeenCalledTimes(2);
+    firstBarrier.resolve();
+    secondBarrier.resolve();
+    await expect(first).resolves.toMatchObject({ state: 'pending' });
+    await expect(second).resolves.toMatchObject({ state: 'confirmed' });
+  });
+
   it('quota_does_not_create_retry_storm', async () => {
     const context = setup({ wait: () => Promise.reject(Object.assign(new Error('quota'), { code: 'resource-exhausted' })) });
     await expect(syncFirestoreNow(context)).resolves.toMatchObject({ state: 'attention' });

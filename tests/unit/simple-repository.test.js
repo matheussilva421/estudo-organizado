@@ -109,7 +109,7 @@ function command(overrides = {}) {
 
 function repository({ backend = memoryFirestore(), recovery = memoryRecovery(), scope = {
   uid: 'user-a', generation: 'gen-7', epoch: 1,
-} } = {}) {
+}, pendingSubmissionsTimeoutMs, clock } = {}) {
   return {
     backend,
     recovery,
@@ -118,6 +118,8 @@ function repository({ backend = memoryFirestore(), recovery = memoryRecovery(), 
       scope,
       recovery,
       firestore: backend.sdk,
+      pendingSubmissionsTimeoutMs,
+      clock,
     }),
   };
 }
@@ -241,6 +243,69 @@ describe('simple document repository', () => {
     await expect(instance.submit(command())).resolves.toMatchObject({ status: 'rejected', localRecoveryFailed: true });
     expect(backend.writes).toEqual([]);
     expect(backend.documents.size).toBe(0);
+  });
+
+  it('manual_confirmation_waits_for_active_submission_recovery_before_sdk_barrier', async () => {
+    const backend = memoryFirestore();
+    const durableRecovery = memoryRecovery();
+    let releaseRecovery;
+    const recoveryGate = new Promise(resolve => { releaseRecovery = resolve; });
+    const recovery = {
+      ...durableRecovery,
+      async saveRecoveryDraft(intent) {
+        await recoveryGate;
+        return durableRecovery.saveRecoveryDraft(intent);
+      },
+    };
+    const waitForPendingWrites = vi.spyOn(backend.sdk, 'waitForPendingWrites');
+    const { instance } = repository({ backend, recovery });
+
+    const submitted = instance.submit(command());
+    try {
+      const confirmed = instance.confirmPending();
+      await Promise.resolve();
+      expect(waitForPendingWrites).not.toHaveBeenCalled();
+
+      releaseRecovery();
+      await expect(Promise.all([submitted, confirmed])).resolves.toBeDefined();
+      expect(waitForPendingWrites).toHaveBeenCalledTimes(1);
+    } finally {
+      releaseRecovery();
+    }
+  });
+
+  it('manual_confirmation_timeout_does_not_reach_sdk_barrier', async () => {
+    const backend = memoryFirestore();
+    const durableRecovery = memoryRecovery();
+    let releaseRecovery;
+    const recoveryGate = new Promise(resolve => { releaseRecovery = resolve; });
+    const recovery = {
+      ...durableRecovery,
+      async saveRecoveryDraft(intent) {
+        await recoveryGate;
+        return durableRecovery.saveRecoveryDraft(intent);
+      },
+    };
+    const clock = {
+      setTimeout(callback) { clock.expire = callback; return 1; },
+      clearTimeout: vi.fn(),
+      expire: null,
+    };
+    const waitForPendingWrites = vi.spyOn(backend.sdk, 'waitForPendingWrites');
+    const { instance } = repository({ backend, recovery,
+      pendingSubmissionsTimeoutMs: 10, clock });
+    const submitted = instance.submit(command());
+
+    try {
+      const confirmed = instance.confirmPending();
+      clock.expire();
+      await expect(confirmed).rejects.toThrow('Timed out waiting for active simple submissions.');
+      expect(waitForPendingWrites).not.toHaveBeenCalled();
+      expect(clock.clearTimeout).toHaveBeenCalledWith(1);
+    } finally {
+      releaseRecovery();
+    }
+    await submitted;
   });
 
   it('duplicate_submit_single_intent', async () => {

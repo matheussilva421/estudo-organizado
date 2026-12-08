@@ -80,10 +80,11 @@ function classify(error) {
   return 'unknown';
 }
 
-export function createSimpleRepository({ db, scope: inputScope, recovery = { saveRecoveryDraft, reconcileRecoveryDraft, listRecoveryDrafts }, firestore = null } = {}) {
+export function createSimpleRepository({ db, scope: inputScope, recovery = { saveRecoveryDraft, reconcileRecoveryDraft, listRecoveryDrafts }, firestore = null, pendingSubmissionsTimeoutMs = ACK_TIMEOUT_MS, clock = globalThis } = {}) {
   if (!db) throw new TypeError('Simple repository requires the Firebase singleton database.');
   const scope = validateScope(inputScope);
   let writeRevision = 0;
+  const activeSubmissions = new Set();
   const sdk = firestore || { collection: sdkCollection, deleteDoc: sdkDeleteDoc, doc: sdkDoc,
     onSnapshot: sdkOnSnapshot, setDoc: sdkSetDoc, updateDoc: sdkUpdateDoc,
     waitForPendingWrites: sdkWaitForPendingWrites, writeBatch: sdkWriteBatch };
@@ -135,6 +136,7 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
     const pending = new Promise(resolve => { resolvePending = resolve; });
     const entry = { fingerprint: JSON.stringify(command), promise: pending, hold: false };
     inFlight.set(key, entry);
+    activeSubmissions.add(entry);
     void (async () => {
       try { await recovery.saveRecoveryDraft(command); }
       catch (error) {
@@ -162,6 +164,7 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
         entry.hold = true;
         const releaseIntent = async () => {
           if (inFlight.get(key) === entry) inFlight.delete(key);
+          activeSubmissions.delete(entry);
         };
         void writePromise.then(async () => {
           try {
@@ -185,7 +188,10 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
         resolvePending(result('confirmed', command.intentId, { recoveryPending: true, recoveryError: error }));
       }
     })().finally(() => {
-      if (!entry.hold && inFlight.get(key) === entry) inFlight.delete(key);
+      if (!entry.hold) {
+        if (inFlight.get(key) === entry) inFlight.delete(key);
+        activeSubmissions.delete(entry);
+      }
     });
     return pending;
   }
@@ -213,6 +219,23 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
       return { status: 'preserved', intentId: command.intentId };
     },
     subscribe,
-    async confirmPending() { await sdk.waitForPendingWrites(db); },
+    async confirmPending() {
+      const submissions = [...activeSubmissions].map(entry => entry.promise);
+      if (submissions.length > 0) {
+        let timeoutId;
+        const settled = Promise.allSettled(submissions);
+        const timeout = new Promise((_, reject) => {
+          timeoutId = clock.setTimeout(() => reject(
+            new Error('Timed out waiting for active simple submissions.'),
+          ), Math.max(0, pendingSubmissionsTimeoutMs));
+        });
+        try {
+          await Promise.race([settled, timeout]);
+        } finally {
+          if (timeoutId !== undefined) clock.clearTimeout(timeoutId);
+        }
+      }
+      await sdk.waitForPendingWrites(db);
+    },
   };
 }

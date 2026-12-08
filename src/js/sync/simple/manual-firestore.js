@@ -43,7 +43,7 @@ export function syncFirestoreNow({ session, repository, projection, timeoutMs = 
     return Promise.resolve({ state: 'attention', detail: 'A sessão Firestore mudou. Confira a conta ativa.' });
   }
 
-  const key = `${scope.uid}\u0000${scope.generation}`;
+  const key = `${scope.uid}\u0000${scope.generation}\u0000${scope.epoch ?? ''}`;
   if (inFlight.has(key)) return inFlight.get(key);
 
   const writeRevision = repository.getWriteRevision?.();
