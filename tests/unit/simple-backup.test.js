@@ -5,6 +5,7 @@ import { applyDelta, createProjection } from '../../src/js/sync/simple/projectio
 import {
   buildInstalledBackupEnvelope,
   buildBackupEnvelope,
+  createVerifiedPreRestoreBackup,
   getSimpleBackupAdapter,
   previewRestore,
   registerSimpleBackupAdapter,
@@ -194,6 +195,8 @@ describe('simple backup envelope', () => {
 
     expect(envelope.pendingUnconfirmed).toBe(true);
     expect(envelope.recovery).toEqual({ envelope: pendingEnvelope });
+    const preview = previewRestore(envelope, state);
+    expect(preview.blockingReasons).toContain('pending-unconfirmed');
   });
 
   it('backup_scope_requires_matching_uid_and_generation', async () => {
@@ -217,6 +220,9 @@ describe('simple backup envelope', () => {
     const state = createBaseState({ schemaVersion: 12 });
     const adapter = {
       readSnapshot: vi.fn(() => ({ projection: completeProjection({ state }), recovery: state, scope })),
+      createPreRestoreBackup: vi.fn(async () => buildBackupEnvelope({
+        projection: completeProjection({ state }), recovery: state, scope,
+      })),
       restore: vi.fn(),
     };
     const uninstall = registerSimpleBackupAdapter(adapter);
@@ -228,6 +234,42 @@ describe('simple backup envelope', () => {
       uninstall();
     }
     expect(getSimpleBackupAdapter()).toBeNull();
+  });
+
+  it('restore_adapter_requires_verified_pre_restore_backup', async () => {
+    expect(() => registerSimpleBackupAdapter({ readSnapshot: vi.fn(), restore: vi.fn() }))
+      .toThrow(/createPreRestoreBackup/i);
+    const state = createBaseState({ schemaVersion: 12 });
+    const adapter = {
+      readSnapshot: vi.fn(),
+      createPreRestoreBackup: vi.fn(async () => buildBackupEnvelope({
+        projection: completeProjection({ state }), recovery: state, scope,
+      })),
+      restore: vi.fn(),
+    };
+    const uninstall = registerSimpleBackupAdapter(adapter);
+    try {
+      const backup = await createVerifiedPreRestoreBackup();
+      expect(validateBackupEnvelope(backup)).toMatchObject({ ok: true, completeness: { complete: true } });
+    } finally {
+      uninstall();
+    }
+  });
+
+  it('pre_restore_backup_rejects_null_or_invalid_copy', async () => {
+    const adapter = {
+      readSnapshot: vi.fn(),
+      createPreRestoreBackup: vi.fn(async () => null),
+      restore: vi.fn(),
+    };
+    const uninstall = registerSimpleBackupAdapter(adapter);
+    try {
+      await expect(createVerifiedPreRestoreBackup()).rejects.toThrow(/pre-restore backup/i);
+      adapter.createPreRestoreBackup.mockResolvedValue({ schemaVersion: 12, eventos: [] });
+      await expect(createVerifiedPreRestoreBackup()).rejects.toThrow(/pre-restore backup/i);
+    } finally {
+      uninstall();
+    }
   });
 
   it('drive_is_not_automatic_writer', async () => {

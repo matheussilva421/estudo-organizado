@@ -31,6 +31,7 @@ import { previewDriveRestore, pullFromDrive } from '../../drive-sync.js?v=8.37';
 import { previewRestoreImpact, validateBackupPayload } from '../../backup-restore.js?v=8.37';
 import {
   buildInstalledBackupEnvelope,
+  createVerifiedPreRestoreBackup,
   getSimpleBackupAdapter,
   isBackupEnvelope,
   previewRestore as previewVerifiedRestore,
@@ -104,6 +105,7 @@ export function openRestorePreviewModal(payload = state, options = {}) {
     if (conflict.reason === 'pending-unconfirmed') return 'O backup contém alterações ainda não confirmadas.';
     if (conflict.reason === 'partial-backup') return 'O backup é parcial e não pode ser restaurado como estado completo.';
     if (conflict.reason === 'existing-record-changed') return 'Há registros existentes com conteúdo diferente.';
+    if (conflict.reason === 'invalid-envelope' || conflict.reason === 'content-hash-mismatch') return 'A integridade do backup não foi verificada.';
     return 'O backup requer revisão antes de continuar.';
   });
   title.textContent = 'Prévia de restauração';
@@ -127,8 +129,12 @@ export function openRestorePreviewModal(payload = state, options = {}) {
   saveBtn.disabled = options.canConfirm === false;
   saveBtn.onclick = () => {
     if (typeof options.onConfirm === 'function') {
-      options.onConfirm();
+      return Promise.resolve(options.onConfirm()).catch(() => {
+        showToast('A restauração foi cancelada porque uma etapa de segurança falhou.', 'error');
+        return false;
+      });
     }
+    return undefined;
   };
   openModal('modal-prompt');
   return true;
@@ -208,15 +214,27 @@ export async function previewVerifiedBackupRestore(envelope, file = { name: 'bac
     return false;
   }
   const preview = previewVerifiedRestore(envelope, state);
+  const blockingReasons = preview.blockingReasons || preview.conflicts?.map(conflict => conflict.reason) || [];
   return openRestorePreviewModal(envelope.data, {
     sourceLabel: file.name || 'backup verificado',
     label: 'Restaurar backup verificado',
     impact: preview.changes,
     verification: preview,
-    canConfirm: preview.complete,
-    onConfirm: () => {
-      if (preview.complete) return adapter.restore(envelope);
-      return false;
+    canConfirm: preview.complete && blockingReasons.length === 0,
+    onConfirm: async () => {
+      const latestPreview = previewVerifiedRestore(envelope, state);
+      const latestBlocking = latestPreview.blockingReasons || latestPreview.conflicts?.map(conflict => conflict.reason) || [];
+      if (!latestPreview.complete || latestBlocking.length > 0) {
+        showToast('Resolva os conflitos do backup e revise novamente antes de restaurar.', 'error');
+        return false;
+      }
+      try {
+        await createVerifiedPreRestoreBackup(adapter);
+      } catch {
+        showToast('Não foi possível criar um backup local verificável; a restauração foi cancelada.', 'error');
+        return false;
+      }
+      return adapter.restore(envelope);
     },
   });
 }

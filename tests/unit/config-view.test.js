@@ -95,6 +95,7 @@ describe('views/config-view.js', () => {
         recovery: { schemaVersion: 12, eventos: [], config: {} },
         scope: { uid: 'synthetic-user', generation: 'synthetic-generation' },
       })),
+      createPreRestoreBackup: vi.fn(async () => ({ format: 'verified-envelope', backupId: 'pre-restore' })),
       restore: vi.fn(),
     };
     installedSimpleAdapter = null;
@@ -104,6 +105,7 @@ describe('views/config-view.js', () => {
         const snapshot = await installedSimpleAdapter.readSnapshot();
         return simpleBackup.buildBackupEnvelope(snapshot);
       }),
+      createVerifiedPreRestoreBackup: vi.fn(async () => simpleAdapter.createPreRestoreBackup()),
       getSimpleBackupAdapter: vi.fn(() => installedSimpleAdapter),
       isBackupEnvelope: vi.fn(value => value?.format === 'verified-envelope'),
       previewRestore: vi.fn(() => ({ changes: { totals: {} }, conflicts: [], complete: true })),
@@ -303,7 +305,11 @@ describe('views/config-view.js', () => {
       expect(simpleAdapter.restore).not.toHaveBeenCalled();
       expect(appModule.openModal).toHaveBeenCalledWith('modal-prompt');
       document.getElementById('modal-prompt-save').click();
+      await vi.waitFor(() => expect(simpleBackup.createVerifiedPreRestoreBackup).toHaveBeenCalled());
+      await vi.waitFor(() => expect(simpleAdapter.restore).toHaveBeenCalledWith({ format: 'verified-envelope' }));
       expect(simpleAdapter.restore).toHaveBeenCalledWith({ format: 'verified-envelope' });
+      expect(simpleBackup.createVerifiedPreRestoreBackup.mock.invocationCallOrder[0])
+        .toBeLessThan(simpleAdapter.restore.mock.invocationCallOrder[0]);
     });
 
     it('keeps partial verified backups in preview without allowing restore', async () => {
@@ -326,6 +332,41 @@ describe('views/config-view.js', () => {
       expect([...document.querySelectorAll('.restore-preview-warning')]
         .some(node => node.textContent.includes('parcial'))).toBe(true);
       expect(simpleAdapter.restore).not.toHaveBeenCalled();
+    });
+
+    it('blocks complete backup conflicts until resolved', async () => {
+      simpleBackup.previewRestore.mockReturnValue({
+        changes: { totals: {} },
+        conflicts: [{ reason: 'existing-record-changed', collection: 'eventos', count: 1 }],
+        blockingReasons: ['existing-record-changed'],
+        complete: true,
+      });
+      document.body.innerHTML = `
+        <div id="modal-prompt"><span id="modal-prompt-title"></span>
+          <div id="modal-prompt-body"></div><button id="modal-prompt-save"></button></div>`;
+      configView.setSimpleBackupAdapter(simpleAdapter);
+      await configView.previewVerifiedBackupRestore({ format: 'verified-envelope' });
+
+      expect(document.getElementById('modal-prompt-save').disabled).toBe(true);
+      expect([...document.querySelectorAll('.restore-preview-warning')]
+        .some(node => node.textContent.includes('registros existentes'))).toBe(true);
+      expect(simpleBackup.createVerifiedPreRestoreBackup).not.toHaveBeenCalled();
+      expect(simpleAdapter.restore).not.toHaveBeenCalled();
+    });
+
+    it('aborts restore when pre-restore copy is missing or invalid', async () => {
+      simpleBackup.createVerifiedPreRestoreBackup.mockRejectedValueOnce(new Error('no verified copy'));
+      document.body.innerHTML = `
+        <div id="modal-prompt"><span id="modal-prompt-title"></span>
+          <div id="modal-prompt-body"></div><button id="modal-prompt-save"></button></div>`;
+      configView.setSimpleBackupAdapter(simpleAdapter);
+      await configView.previewVerifiedBackupRestore({ format: 'verified-envelope' });
+      document.getElementById('modal-prompt-save').click();
+      await vi.waitFor(() => expect(simpleBackup.createVerifiedPreRestoreBackup).toHaveBeenCalled());
+
+      expect(simpleAdapter.restore).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(appModule.showToast).toHaveBeenCalledWith(
+        'Não foi possível criar um backup local verificável; a restauração foi cancelada.', 'error'));
     });
   });
 

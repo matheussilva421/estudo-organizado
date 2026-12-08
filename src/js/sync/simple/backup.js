@@ -27,8 +27,8 @@ export function registerSimpleBackupAdapter(adapter) {
     return () => {};
   }
   if (!isObject(adapter) || typeof adapter.readSnapshot !== 'function' ||
-    typeof adapter.restore !== 'function') {
-    throw new TypeError('Simple backup adapter requires readSnapshot and restore callbacks.');
+    typeof adapter.createPreRestoreBackup !== 'function' || typeof adapter.restore !== 'function') {
+    throw new TypeError('Simple backup adapter requires readSnapshot, createPreRestoreBackup, and restore callbacks.');
   }
   simpleBackupAdapter = adapter;
   return () => {
@@ -38,6 +38,18 @@ export function registerSimpleBackupAdapter(adapter) {
 
 export function getSimpleBackupAdapter() {
   return simpleBackupAdapter;
+}
+
+export async function createVerifiedPreRestoreBackup(adapter = simpleBackupAdapter) {
+  if (typeof adapter?.createPreRestoreBackup !== 'function') {
+    throw new Error('A local pre-restore backup adapter is required.');
+  }
+  const backup = await adapter.createPreRestoreBackup();
+  const validation = validateBackupEnvelope(backup);
+  if (!isBackupEnvelope(backup) || !validation.ok || validation.completeness?.complete !== true) {
+    throw new Error('A verified complete pre-restore backup is required.');
+  }
+  return backup;
 }
 
 export async function buildInstalledBackupEnvelope({ allowPartial = false } = {}) {
@@ -271,9 +283,11 @@ export function previewRestore(envelope, current = {}) {
     conflicts.push({ reason: 'pending-unconfirmed' });
   }
   if (validation.completeness.label === 'partial') conflicts.push({ reason: 'partial-backup' });
+  const blockingReasons = [...new Set(conflicts.map(conflict => conflict.reason))];
   return {
     changes,
     conflicts,
+    blockingReasons,
     complete: validation.completeness.complete === true,
   };
 }
