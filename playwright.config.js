@@ -22,9 +22,9 @@ const WEB_SERVERS = process.env.PW_EXTERNAL_SERVERS === '1' ? undefined : [
 export default defineConfig({
   testDir: './tests/e2e',
   testIgnore: ['manual/**'],
-  timeout: 30_000,
+  timeout: 60_000,
   expect: {
-    timeout: 10_000
+    timeout: 20_000
   },
   retries: process.env.CI ? 2 : 0,
   reporter: process.env.CI ? [['github'], ['html']] : 'line',

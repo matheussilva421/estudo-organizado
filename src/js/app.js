@@ -63,6 +63,18 @@ import {
 } from './firebase/firebase-client.js?v=8.37';
 import { wireFirestores } from './sync/v1-next/remote.js';
 import { isSyntheticRuntime } from './sync/simple/authority.js';
+import { startSimpleRuntime } from './sync/simple/runtime.js?v=8.37';
+import {
+  readSimpleAuthorityCache,
+  readSimpleProjectionCache,
+  saveSimpleAuthorityCache,
+  saveSimpleProjectionCache,
+} from './sync/simple/offline-cache.js';
+import {
+  installSimpleManualCloudflare,
+  installSimpleManualFirestore,
+} from './sync/manual-sync.js?v=8.37';
+import { createCloudflareHttpTransport } from './sync/simple/cloudflare.js?v=8.37';
 import {
   collection,
   doc,
@@ -206,6 +218,80 @@ async function completeInitialization(options = {}) {
       }).catch((error) => {
         console.error('Falha ao iniciar worker V1:', error);
       });
+    } else if (authority === 'simple' && isSyntheticRuntime()) {
+      try {
+        const services = (options.initFirebaseServices || initFirebaseServices)();
+        const runtime = await startSimpleRuntime({
+          services,
+          uid: options.v1Context.uid,
+          generationId: options.v1Context.generationId,
+          getState: () => state,
+          applyState: nextState => setState(nextState),
+          onStatus: status => {
+            const eventStatus = status.state === 'attention' ? 'error'
+              : status.state === 'local' ? 'degraded'
+                : status.state;
+            document.dispatchEvent(new CustomEvent('app:primarySyncStatus', {
+              detail: {
+                mode: 'v1', status: eventStatus,
+                reason: status.detail || 'simple-runtime-status',
+                uid: options.v1Context.uid,
+                generationId: options.v1Context.generationId,
+              },
+            }));
+            document.dispatchEvent(new CustomEvent('app:simpleSyncStatus', {
+              detail: { ...status, ...options.v1Context },
+            }));
+          },
+          onError: error => console.error('Falha no runtime simple:', error),
+          baseline: options.v1Authority?.baseline || null,
+        });
+        runtime.ready.catch(error => {
+          console.warn('Runtime simple aguardando snapshots completos:', error.message);
+        });
+        if (window.EstudoApp) window.EstudoApp.simpleRuntime = runtime;
+        runtime.ready.then(() => {
+          try {
+            saveSimpleAuthorityCache({
+              uid: options.v1Context.uid, generationId: options.v1Context.generationId,
+              state: 'simple',
+            });
+            saveSimpleProjectionCache(options.v1Context, runtime.projection);
+            installSimpleManualFirestore({
+              session: runtime.session,
+              repository: runtime.repository,
+              projection: () => runtime.projection,
+            });
+            const cloudflareConfig = isSyntheticRuntime()
+              ? (globalThis.window?.__ESTUDO_SIMPLE_CLOUDFLARE__ ||
+                (state.config?.cfUrl && state.config?.cfToken
+                  ? { baseUrl: state.config.cfUrl, token: state.config.cfToken } : null))
+              : null;
+            if (cloudflareConfig) {
+              const transport = createCloudflareHttpTransport({
+                baseUrl: cloudflareConfig.baseUrl, token: cloudflareConfig.token,
+              });
+              installSimpleManualCloudflare({
+                session: runtime.session,
+                projection: () => runtime.projection,
+                recovery: () => runtime.toState(state),
+                transport,
+              });
+            }
+            if (window.EstudoApp) window.EstudoApp.simpleAdaptersReady = true;
+          } catch (error) {
+            console.error('Falha ao instalar adapters simple:', error);
+          }
+        }).catch(() => {});
+      } catch (error) {
+        console.error('Falha ao iniciar runtime simple:', error);
+        document.dispatchEvent(new CustomEvent('app:primarySyncStatus', {
+          detail: {
+            mode: 'v1', status: 'error', reason: 'SIMPLE_RUNTIME_START_FAILED',
+            uid: options.v1Context.uid, generationId: options.v1Context.generationId,
+          },
+        }));
+      }
     } else {
       document.dispatchEvent(new CustomEvent('app:primarySyncStatus', {
         detail: {
@@ -305,6 +391,11 @@ export function init(options = {}) {
     // Capture a debounced edit under the departing identity before clearing its context.
     const saved = saveTimeout ? saveStateToDB() : Promise.resolve();
     stopV1Sync();
+    try { window.EstudoApp?.simpleRuntime?.dispose?.(); } catch { /* keep auth transition moving */ }
+    if (window.EstudoApp) {
+      delete window.EstudoApp.simpleRuntime;
+      window.EstudoApp.simpleAdaptersReady = false;
+    }
     setState({});
     boot = Promise.all([boot, saved]).then(() => {
       if (version !== session) return;
@@ -386,6 +477,33 @@ export function init(options = {}) {
             generationId: result.generationId,
             readControl,
           });
+          // A freshly restored or interactive auth session can reach Firestore
+          // before its token is visible to the first request. Retry a transient
+          // server-read failure before falling back to the cached authority.
+          for (let attempt = 0; attempt < 2 &&
+            v1Authority.reason === 'V1_AUTHORITY_UNAVAILABLE'; attempt += 1) {
+            if (globalThis.navigator?.onLine === false) break;
+            await new Promise(resolve => setTimeout(resolve, 350 * (attempt + 1)));
+            v1Authority = await inspectCutoverAuthority({
+              uid: result.uid,
+              generationId: result.generationId,
+              readControl,
+            });
+          }
+          if (v1Authority.authority === 'simple') {
+            saveSimpleAuthorityCache({
+              uid: result.uid, generationId: result.generationId, state: 'simple',
+            });
+          } else if (v1Authority.authority === 'blocked' &&
+            v1Authority.reason === 'V1_AUTHORITY_UNAVAILABLE') {
+            const cached = readSimpleAuthorityCache(result.uid, result.generationId);
+            if (cached) {
+              v1Authority = {
+                authority: 'simple', reason: 'V1_AUTHORITY_CACHED_SIMPLE', cached: true,
+                baseline: readSimpleProjectionCache(result.uid, result.generationId),
+              };
+            }
+          }
         } catch {
           v1Authority = { authority: 'blocked', reason: 'V1_AUTHORITY_UNAVAILABLE' };
         }

@@ -73,8 +73,13 @@ function memoryFirestore({ afterWrite } = {}) {
         async commit() { batchCommits += 1; for (const operation of operations) await operation(); },
       };
     },
-    onSnapshot(ref, next, onError) {
-      listeners.set(ref.path, { next, onError });
+    onSnapshot(ref, optionsOrNext, nextOrError, maybeError) {
+      const next = typeof optionsOrNext === 'function' ? optionsOrNext : nextOrError;
+      const onError = typeof optionsOrNext === 'function' ? nextOrError : maybeError;
+      listeners.set(ref.path, {
+        next, onError,
+        options: typeof optionsOrNext === 'function' ? null : optionsOrNext,
+      });
       next({
         docs: [],
         docChanges: () => [],
@@ -196,6 +201,8 @@ describe('simple document repository', () => {
 
     expect(deltas).toHaveLength(2);
     expect(deltas[1]).toMatchObject({ kind: 'eventos', changes: [{ type: 'added', id: 'event-2' }] });
+    expect(deltas[1].documents).toEqual([{ id: 'event-2', data: { id: 'event-2', title: 'Remote' } }]);
+    expect(listener.options).toMatchObject({ includeMetadataChanges: true });
     expect(backend.writes).toEqual([]);
   });
 

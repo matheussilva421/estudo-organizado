@@ -665,6 +665,11 @@ function renderQuietSyncCenterCard() {
             Baixar diagnóstico de sincronização
           </button>` : ''}
 
+        ${isSimpleManualFirestoreInstalled() ? `
+        <div class="sync-manual-primary">
+          <button type="button" class="btn btn-primary btn-sm" data-action="firestore-sync-now" data-testid="simple-firestore-sync-now"><i class="fa fa-sync"></i> Sincronizar Firestore</button>
+          <span class="sync-manual-primary-meta">Confirma alterações pendentes no Firestore</span>
+        </div>` : ''}
         ${isSimpleManualCloudflareInstalled() ? `
         <div class="sync-manual-primary sync-manual-primary--cloudflare">
           <button type="button" class="btn btn-outline btn-sm" data-action="simple-cloudflare-backup">

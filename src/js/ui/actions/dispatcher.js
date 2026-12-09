@@ -6,6 +6,7 @@
 import { addCleanupListener } from '../../utils.js?v=8.37';
 import { debugLog } from '../../debug.js?v=8.37';
 import { beginAction, endAction } from '../../sync/simple/action-bridge.js?v=8.37';
+import { getPendingConfirm } from '../../app/modals.js';
 
 /**
  * Registry de ações disponíveis
@@ -44,6 +45,11 @@ async function finishBridgedAction(token, actionName, succeeded) {
   }
 }
 
+function waitForConfirmation() {
+  const pending = getPendingConfirm();
+  return pending ? pending.then(value => value !== false) : null;
+}
+
 export function invokeActionHandler(actionName, target, event, handler) {
   let token;
   try {
@@ -64,7 +70,9 @@ export function invokeActionHandler(actionName, target, event, handler) {
   if (result && typeof result.then === 'function') {
     return Promise.resolve(result).then(
       async value => {
-        await finishBridgedAction(token, actionName, true);
+        const confirmation = waitForConfirmation();
+        const succeeded = confirmation ? await confirmation : true;
+        await finishBridgedAction(token, actionName, succeeded);
         return value;
       },
       async () => {
@@ -73,6 +81,13 @@ export function invokeActionHandler(actionName, target, event, handler) {
         return undefined;
       },
     );
+  }
+  const confirmation = waitForConfirmation();
+  if (confirmation) {
+    return confirmation.then(async succeeded => {
+      await finishBridgedAction(token, actionName, succeeded);
+      return result;
+    });
   }
   void finishBridgedAction(token, actionName, true);
   return result;

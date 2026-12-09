@@ -3,6 +3,7 @@ import { renderCurrentView } from '../components.js?v=8.37';
 import { invalidateDashCaches, invalidateDiscCache } from '../logic.js?v=8.37';
 import { scheduleSave, state } from '../store.js?v=8.37';
 import { esc, uid } from '../utils.js?v=8.37';
+import { runUserIntent } from '../sync/simple/action-bridge.js?v=8.37';
 import {
   applyEditalImport,
   buildEditalImportPlan,
@@ -422,6 +423,10 @@ export function setEditalImportDestination(destination) {
 }
 
 export function confirmEditalImport() {
+  return runUserIntent('import-edital', applyConfirmedEditalImport);
+}
+
+function applyConfirmedEditalImport() {
   if (!draft?.destinationConfirmed || !draft.importPlan) {
     showToast('Escolha explicitamente o destino antes de confirmar.', 'error');
     return false;

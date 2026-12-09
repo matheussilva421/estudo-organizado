@@ -209,6 +209,13 @@ test.describe('Fase 6 - Release Gate e Validacao de Caos', () => {
 
     const syncCenter = page.locator('[data-testid="sync-center"]');
     await expect(syncCenter).toBeVisible();
+    // initFirestoreSync writes its defaults after boot; set the simulated
+    // failure once the Config surface is live so the render is deterministic.
+    await page.evaluate(() => {
+      window.state.config.firestoreSync.lastError = 'permission-denied';
+      window.state.config.firestoreSync.hasPendingWrites = true;
+      window.EstudoApp.renderCurrentView();
+    });
     await expect(page.locator('[data-summary-source="firebase"]')).toContainText('Firebase');
     const firebaseSource = await openSyncSourceAdvanced(page, 'firebase');
     await expect(firebaseSource).toContainText('permission-denied');

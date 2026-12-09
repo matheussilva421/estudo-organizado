@@ -84,8 +84,11 @@ export function normalizeStateRecords(state = {}) {
     disciplines.forEach((disciplina, position) => {
       const disciplinaId = idOf(disciplina);
       if (disciplinaId === null) return;
+      const record = clone(disciplina);
       put(records, 'disciplinas', disciplinaId, {
-        ...clone(disciplina),
+        ...record,
+        assuntos: Array.isArray(record.assuntos) ? record.assuntos : [],
+        aulas: Array.isArray(record.aulas) ? record.aulas : [],
         editalId,
         position,
       });
@@ -176,7 +179,14 @@ function readPath(value, path) {
 function projectionIsComplete(projection) {
   if (projection?.completeness?.complete === true || projection?.complete === true) return true;
   try {
-    return getCompleteness(projection).complete;
+    const completeness = getCompleteness(projection);
+    if (completeness.complete) return true;
+    // Pending writes are our own submitted commands awaiting the server echo.
+    // Every kind has already been confirmed by a server snapshot, so the
+    // projection is a valid base for the next explicit user intent.
+    return Array.isArray(completeness.missingKinds) &&
+      completeness.missingKinds.length === 0 &&
+      Array.isArray(completeness.errorKinds) && completeness.errorKinds.length === 0;
   } catch {
     return false;
   }
@@ -334,6 +344,12 @@ const ACTION_PREFIXES = [
   'move-edital', 'make-edital-principal', 'iniciar-etapa-planejamento', 'move-ciclo-seq',
   'edit-ciclo-seq-hours', 'recomecar-ciclo', 'zerar-ciclos-counter', 'apply-banca-ranking',
   'save-match-correction', 'append-revision', 'save-edital',
+  'toggle-timer', 'add-minutes', 'set-crono-livre-', 'toggle-timer-mode',
+  'update-', 'mark-revision', 'postpone-revision', 'clear-visible-revisions',
+  'toggle-assunto', 'add-seq-item', 'add-evento-para-assunto', 'move-',
+  'desfazer-etapa', 'set-theme',
+  'import-edital',
+  'parse-banca-text',
 ];
 
 export function isDomainAction(action) {

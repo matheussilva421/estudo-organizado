@@ -110,7 +110,7 @@ registerAction('move-edital', (el) => {
   const editalId = el.dataset.editalId;
   const dir = parseInt(el.dataset.dir, 10);
   if (editalId && Number.isFinite(dir)) {
-    import('../../views.js?v=8.37').then(({ moveEdital }) => moveEdital(editalId, dir));
+    return import('../../views.js?v=8.37').then(({ moveEdital }) => moveEdital(editalId, dir));
   }
 });
 
@@ -179,7 +179,7 @@ registerAction('save-disc-manager', (el) => {
   const editalId = el.dataset.editalId;
   const discId = el.dataset.discId;
   if (editalId && discId) {
-    import('../../views.js?v=8.37').then(({ saveDiscManager }) =>
+    return import('../../views.js?v=8.37').then(({ saveDiscManager }) =>
       saveDiscManager(editalId, discId)
     );
   }
@@ -203,7 +203,7 @@ registerAction('move-subject', (el) => {
   const idx = parseInt(el.dataset.idx, 10);
   const dir = parseInt(el.dataset.dir, 10);
   if (discId)
-    import('../../views.js?v=8.37').then(({ moveSubject }) => moveSubject(discId, idx, dir));
+    return import('../../views.js?v=8.37').then(({ moveSubject }) => moveSubject(discId, idx, dir));
 });
 registerAction('add-bulk-aulas', (el) => {
   const discId = el.dataset.discId;

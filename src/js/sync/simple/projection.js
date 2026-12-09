@@ -108,6 +108,7 @@ export function applyDelta(projection, delta) {
 
   const kind = delta.kind;
   const changes = Array.isArray(delta.changes) ? delta.changes : [];
+  const documents = Array.isArray(delta.documents) ? delta.documents : null;
   const canApplyChanges = !delta.error &&
     (delta.metadata?.fromCache === true || delta.metadata?.fromCache === false);
   const dataForKind = projection.data[kind];
@@ -125,10 +126,19 @@ export function applyDelta(projection, delta) {
   if (canApplyChanges && delta.metadata?.fromCache === true && baselineAvailable &&
     !cacheBaselineChecked[kind]) {
     const observed = {};
-    for (const change of changes) {
-      if (change.type !== 'removed' && typeof change.id === 'string' && change.data &&
-        typeof change.data === 'object' && !Array.isArray(change.data)) {
-        observed[change.id] = change.data;
+    if (documents) {
+      for (const doc of documents) {
+        if (typeof doc?.id === 'string' && doc.data &&
+          typeof doc.data === 'object' && !Array.isArray(doc.data)) {
+          observed[doc.id] = doc.data;
+        }
+      }
+    } else {
+      for (const change of changes) {
+        if (change.type !== 'removed' && typeof change.id === 'string' && change.data &&
+          typeof change.data === 'object' && !Array.isArray(change.data)) {
+          observed[change.id] = change.data;
+        }
       }
     }
     const matches = sameRecords(observed, projection.baselineData[kind]);
@@ -139,20 +149,36 @@ export function applyDelta(projection, delta) {
       cacheBaselineChecked[expectedKind] && cacheBaselineMatches[expectedKind]);
   }
 
-  for (const change of canApplyChanges ? changes : []) {
-    if (!change || typeof change.id !== 'string' || !change.id) continue;
-    if (change.type === 'removed') {
-      if (hasOwn(nextKindData, change.id)) {
-        if (!kindChanged) nextKindData = { ...nextKindData };
-        delete nextKindData[change.id];
-        kindChanged = true;
+  if (canApplyChanges && documents) {
+    // A snapshot is the complete set for this kind. Replacing it (instead of
+    // applying only docChanges) reconciles stale cache entries and deletions.
+    const observed = {};
+    for (const doc of documents) {
+      if (typeof doc?.id === 'string' && doc.data &&
+        typeof doc.data === 'object' && !Array.isArray(doc.data)) {
+        observed[doc.id] = structuredClone(doc.data);
       }
-    } else if ((change.type === 'added' || change.type === 'modified') &&
-      change.data && typeof change.data === 'object' && !Array.isArray(change.data)) {
-      if (!hasOwn(nextKindData, change.id) || !sameValue(nextKindData[change.id], change.data)) {
-        if (!kindChanged) nextKindData = { ...nextKindData };
-        nextKindData[change.id] = structuredClone(change.data);
-        kindChanged = true;
+    }
+    if (!sameRecords(observed, nextKindData)) {
+      nextKindData = observed;
+      kindChanged = true;
+    }
+  } else {
+    for (const change of canApplyChanges ? changes : []) {
+      if (!change || typeof change.id !== 'string' || !change.id) continue;
+      if (change.type === 'removed') {
+        if (hasOwn(nextKindData, change.id)) {
+          if (!kindChanged) nextKindData = { ...nextKindData };
+          delete nextKindData[change.id];
+          kindChanged = true;
+        }
+      } else if ((change.type === 'added' || change.type === 'modified') &&
+        change.data && typeof change.data === 'object' && !Array.isArray(change.data)) {
+        if (!hasOwn(nextKindData, change.id) || !sameValue(nextKindData[change.id], change.data)) {
+          if (!kindChanged) nextKindData = { ...nextKindData };
+          nextKindData[change.id] = structuredClone(change.data);
+          kindChanged = true;
+        }
       }
     }
   }
@@ -245,6 +271,117 @@ export function toViewState(projection, localUiState) {
     }
   }
   return viewState;
+}
+
+function knownKind(projection, kind) {
+  return projection.serverSeen[kind] === true ||
+    (projection.baselineProof === true && projection.baselineData?.[kind]);
+}
+
+function valuesOf(projection, kind) {
+  return Object.values(projection.data[kind] || {}).map(value => structuredClone(value));
+}
+
+/** Rehydrate the nested V1 state consumed by existing views from simple records. */
+export function projectionToState(projection, localState = {}) {
+  if (!projection || !projection.scope || !projection.data) {
+    throw new TypeError('Projection state adaptation requires a projection.');
+  }
+  const next = structuredClone(localState || {});
+  const known = kind => knownKind(projection, kind);
+
+  if (known('editais') && known('disciplinas')) {
+    const disciplines = known('disciplinas') ? valuesOf(projection, 'disciplinas') : [];
+    const byEdital = new Map();
+    const orphan = [];
+    for (const disciplina of disciplines.sort((a, b) =>
+      (Number(a.position) || 0) - (Number(b.position) || 0))) {
+      const { editalId, position, ...business } = disciplina;
+      void position;
+      if (editalId) {
+        if (!byEdital.has(editalId)) byEdital.set(editalId, []);
+        byEdital.get(editalId).push(business);
+      } else orphan.push(business);
+    }
+    const editais = valuesOf(projection, 'editais').map(edital => ({
+      ...edital,
+      disciplinas: byEdital.get(String(edital.id)) || [],
+    }));
+    if (orphan.length) editais.push({ id: 'simple-orphans', nome: 'Disciplinas sem edital', disciplinas: orphan });
+    next.editais = editais;
+  }
+
+  if (known('eventos')) {
+    const localEvents = new Map((next.eventos || []).map(event => [event.id, event]));
+    next.eventos = valuesOf(projection, 'eventos').map(event => {
+      const local = localEvents.get(event.id);
+      if (!local?._timerStart) return event;
+      return {
+        ...event,
+        _timerStart: local._timerStart,
+        tempoAcumulado: Math.max(Number(event.tempoAcumulado) || 0,
+          Number(local.tempoAcumulado) || 0),
+      };
+    });
+  }
+
+  if (known('habitos')) {
+    const habitos = {};
+    for (const item of valuesOf(projection, 'habitos')) {
+      const { category, ...business } = item;
+      if (!category) continue;
+      (habitos[category] ||= []).push(business);
+    }
+    next.habitos = habitos;
+  }
+
+  if (known('meta')) {
+    const meta = projection.data.meta || {};
+    if (meta.config) {
+      next.config = { ...(next.config || {}), ...structuredClone(meta.config) };
+    }
+    if (meta.planejamento) {
+      const planning = structuredClone(meta.planejamento);
+      if (known('retaFinalBlocos')) {
+        const blocks = valuesOf(projection, 'retaFinalBlocos')
+          .sort((a, b) => (Number(a.position) || 0) - (Number(b.position) || 0))
+          .map(({ position: _position, ...block }) => block);
+        if (planning.retaFinal || blocks.length) {
+          planning.retaFinal ||= {};
+          planning.retaFinal.blocos = blocks;
+        }
+      } else if (Array.isArray(next.planejamento?.retaFinal?.blocos)) {
+        planning.retaFinal ||= {};
+        planning.retaFinal.blocos = structuredClone(next.planejamento.retaFinal.blocos);
+      }
+      next.planejamento = planning;
+    }
+    if (meta.planejamentoArquivado) next.planejamentoArquivado = structuredClone(meta.planejamentoArquivado);
+    if (meta.ciclo) next.ciclo = structuredClone(meta.ciclo);
+    if (meta.cronoLivre) {
+      next.cronoLivre = {
+        ...structuredClone(meta.cronoLivre),
+        _timerStart: next.cronoLivre?._timerStart ?? null,
+      };
+    }
+    if (meta.bancaRelevance) next.bancaRelevance = structuredClone(meta.bancaRelevance);
+    const root = meta.$root;
+    if (root) {
+      if (Array.isArray(root.revisoes)) next.revisoes = structuredClone(root.revisoes);
+      if (Array.isArray(root.arquivo)) next.arquivo = structuredClone(root.arquivo);
+      if (!meta.planejamentoArquivado) {
+        if (Object.hasOwn(root, 'planejamentoArquivado')) next.planejamentoArquivado = null;
+        else delete next.planejamentoArquivado;
+      }
+    }
+  }
+
+  if (known('tombstones')) {
+    const tombstones = valuesOf(projection, 'tombstones');
+    if (tombstones.length) next.syncTombstones = tombstones;
+  }
+  next.schemaVersion = next.schemaVersion || 12;
+  return next;
 }
 
 /** Capture a detached, consistent domain copy or refuse when completeness is unproven. */

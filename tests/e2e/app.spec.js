@@ -62,6 +62,7 @@ test.describe('Estudo Organizado', () => {
     await seedLegacyState(page, state);
     await page.goto('/');
 
+    await expect(page.locator('#topbar-title')).toHaveText('Página Inicial');
     await page.click('button:has-text("Iniciar Estudo")');
     await expect(page.locator('#modal-event.open')).toBeVisible();
 
@@ -93,6 +94,7 @@ test.describe('Estudo Organizado', () => {
     await seedLegacyState(page, state);
     await page.goto('/');
 
+    await expect(page.locator('#topbar-title')).toHaveText('Página Inicial');
     await page.click('[data-view="med"]');
     const medEmpty = page.locator('.med-empty-state');
     await expect(medEmpty).toBeVisible();

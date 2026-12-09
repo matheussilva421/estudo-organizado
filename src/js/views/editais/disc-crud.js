@@ -90,7 +90,7 @@ export function saveDisc() {
     }
   } else {
     // Create new
-    edital.disciplinas.push({ id: uid(), nome, icone, cor, assuntos: [] });
+    edital.disciplinas.push({ id: uid(), nome, icone, cor, assuntos: [], aulas: [] });
     showToast('Disciplina criada!', 'success');
   }
   scheduleSave();

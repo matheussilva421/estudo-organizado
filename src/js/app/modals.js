@@ -17,7 +17,22 @@ export { openModal, closeModal };
  * @param {{title?: string, label?: string, danger?: boolean}} [opts] - Opções
  */
 export let _confirmCallback = null;
+let _confirmResolve = null;
+
+function settleConfirm(value) {
+  const resolve = _confirmResolve;
+  _confirmResolve = null;
+  if (resolve) resolve(value);
+}
+
+/** Return the pending confirmation promise, if one is waiting for the user. */
+export function getPendingConfirm() {
+  return _confirmResolve ? _confirmPromise : null;
+}
+
+let _confirmPromise = null;
 export function showConfirm(msg, onYes, opts = {}) {
+  if (_confirmCallback || _confirmResolve) cancelConfirm();
   const { title = 'Confirmar', label = 'Confirmar', danger = false } = opts;
   const titleEl = document.getElementById('confirm-title');
   const msgEl = document.getElementById('confirm-msg');
@@ -33,7 +48,9 @@ export function showConfirm(msg, onYes, opts = {}) {
   okBtn.textContent = label;
   okBtn.className = `btn btn-sm ${danger ? 'btn-danger' : 'btn-primary'}`;
   _confirmCallback = onYes;
+  _confirmPromise = new Promise(resolve => { _confirmResolve = resolve; });
   openModal('modal-confirm');
+  return _confirmPromise;
 }
 
 /**
@@ -44,11 +61,25 @@ export function setupConfirmHandlers() {
   const cancelBtn = document.getElementById('confirm-cancel-btn');
   if (okBtn)
     okBtn.addEventListener('click', () => {
+      const cb = _confirmCallback;
+      const resolve = _confirmResolve;
+      _confirmCallback = null;
+      _confirmResolve = null;
       closeModal('modal-confirm');
-      if (_confirmCallback) {
-        const cb = _confirmCallback;
-        _confirmCallback = null;
-        cb();
+      let value;
+      try {
+        value = cb?.();
+      } catch {
+        resolve?.(false);
+        return;
+      }
+      if (value && typeof value.then === 'function') {
+        Promise.resolve(value).then(
+          result => resolve?.(result === undefined ? true : result),
+          () => resolve?.(false),
+        );
+      } else {
+        resolve?.(value === undefined ? true : value);
       }
     });
   if (cancelBtn)
@@ -62,5 +93,15 @@ export function setupConfirmHandlers() {
  */
 export function cancelConfirm() {
   _confirmCallback = null;
+  settleConfirm(false);
   closeModal('modal-confirm');
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('app:modalClosed', event => {
+    if (event?.detail?.modalId !== 'modal-confirm') return;
+    if (!_confirmCallback || !_confirmResolve) return;
+    _confirmCallback = null;
+    settleConfirm(false);
+  });
 }

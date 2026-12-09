@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('simple sync status UI', () => {
-  test.skip('in-progress, offline and rejected writes preserve active edits and navigation', async ({ page }) => {
+  test('in-progress, offline and rejected writes preserve active edits and navigation', async ({ page }) => {
     await page.goto('/index.html');
     const result = await page.evaluate(async () => {
       const { deriveSimpleStatus } = await import('/js/sync/simple/status.js');
@@ -39,8 +39,14 @@ test.describe('simple sync status UI', () => {
     ]);
     expect(result.every(item => item.contentPreserved && item.focusPreserved && item.valuePreserved)).toBe(true);
 
+    await page.evaluate(() => {
+      document.dispatchEvent(new CustomEvent('app:primarySyncStatus', {
+        detail: { status: 'error', reason: 'synthetic-ui-event' },
+      }));
+    });
+    await expect(page.locator('#sync-pill-label')).toContainText('Erro no sync');
     await page.locator('[data-view="config"]').click();
     await expect(page.locator('#topbar-title')).not.toHaveText('Página Inicial');
-    await expect(page.locator('#sync-pill-label')).toContainText('Atenção necessária');
+    await expect(page.locator('#sync-pill-label')).toContainText('Erro no sync');
   });
 });

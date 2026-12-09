@@ -1,0 +1,257 @@
+import { expect, test } from '@playwright/test';
+import { doc, setDoc } from 'firebase/firestore';
+import { createSingleEventState, createV1T11Harness } from './v1-next-t11-harness.js';
+import { normalizeStateRecords } from '../../src/js/sync/simple/domain-commands.js';
+
+const PROJECT_ID = 'demo-estudo-v1-simple-app';
+const GENERATION = 'gen_simple_app';
+const AUTH_HOST = process.env.AUTH_EMULATOR_HOST ||
+  process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099';
+const FIRESTORE_HOST = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8085';
+const KINDS = ['editais', 'disciplinas', 'eventos', 'habitos',
+  'retaFinalBlocos', 'meta', 'tombstones'];
+let environment;
+let hub;
+let sequence = 0;
+
+test.skip(!process.env.AUTH_EMULATOR_HOST && !process.env.FIREBASE_AUTH_EMULATOR_HOST,
+  'exige Auth/Firestore Emulator');
+
+function nextEmail() {
+  sequence += 1;
+  return `simple-app-${Date.now()}-${sequence}@example.test`;
+}
+
+async function signUp(email, password) {
+  const response = await fetch(
+    `http://${AUTH_HOST}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, returnSecureToken: true }),
+    },
+  );
+  if (!response.ok) throw new Error(`Auth Emulator signUp: ${response.status}`);
+  return response.json();
+}
+
+async function seedSimple(uid, state) {
+  const records = normalizeStateRecords(state);
+  await environment.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    for (const kind of KINDS) {
+      for (const [id, data] of Object.entries(records[kind] || {})) {
+        await setDoc(doc(db, 'users', uid, 'v1SimpleNamespaces', GENERATION, kind, id), data);
+      }
+    }
+    await setDoc(doc(db, 'users', uid, 'v1SimpleControl', 'current'), {
+      schemaVersion: 1, generationId: GENERATION, state: 'simple',
+    });
+  });
+}
+
+async function openSimpleApp(browser, {
+  email, password, uid, expectedEventId = 'ev_simple_app', allowServiceWorker = false,
+}) {
+  const context = await browser.newContext({
+    bypassCSP: true,
+    serviceWorkers: allowServiceWorker ? 'allow' : 'block',
+  });
+  const page = await context.newPage();
+  await page.addInitScript(({ authHost, firestoreHost }) => {
+    if (localStorage.getItem('estudo_simple_test_boot') !== '1') {
+      localStorage.clear();
+      sessionStorage.clear();
+    }
+    localStorage.setItem('estudo_v1_sync_enabled', 'true');
+    localStorage.setItem('estudo_simple_test_boot', '1');
+    window.ESTUDO_FIREBASE_CONFIG = {
+      apiKey: 'demo-key', authDomain: 'localhost', projectId: 'demo-estudo-v1-simple-app',
+      appId: 'demo-app',
+    };
+    window.__ESTUDO_FIREBASE_EMULATOR__ = { authHost, firestoreHost };
+    window.__ESTUDO_SIMPLE_CLOUDFLARE__ = {
+      baseUrl: 'http://127.0.0.1:8787', token: 'synthetic-backup-token',
+    };
+  }, { authHost: AUTH_HOST, firestoreHost: FIRESTORE_HOST });
+  await page.route('**/js/firebase/firebase-runtime-config.js*', route => route.fulfill({
+    contentType: 'application/javascript',
+    body: `window.ESTUDO_FIREBASE_CONFIG = ${JSON.stringify({
+      apiKey: 'demo-key', authDomain: 'localhost', projectId: PROJECT_ID, appId: 'demo-app',
+    })}; window.ESTUDO_APP_CHECK_SITE_KEY = '';`,
+  }));
+  await page.goto('/');
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await page.evaluate(async ({ email: value, password: secret }) => {
+        const client = await import('/js/firebase/firebase-client.js?v=8.37');
+        await client.signInWithTestEmail(value, secret);
+      }, { email, password });
+      break;
+    } catch (error) {
+      if (attempt === 2) throw error;
+      await page.waitForTimeout(400);
+    }
+  }
+  await page.waitForFunction(() => Boolean(window.EstudoApp?.simpleRuntime), null, { timeout: 20_000 });
+  await expect.poll(() => page.evaluate(() =>
+    window.EstudoApp.simpleRuntime.projection?.serverSeen?.eventos === true), {
+    timeout: 20_000,
+  }).toBe(true);
+  await page.waitForFunction(() => Object.values(
+    window.EstudoApp.simpleRuntime.projection?.serverSeen || {}).every(Boolean), null,
+    { timeout: 20_000 });
+  await page.waitForFunction(() => window.EstudoApp?.simpleAdaptersReady === true, null,
+    { timeout: 20_000 });
+  await expect.poll(() => page.evaluate(eventId =>
+    window.state?.eventos?.some(event => event.id === eventId), expectedEventId), {
+    timeout: 20_000,
+  }).toBe(true);
+  return { context, page, uid };
+}
+
+test.describe('simple runtime UI integration', () => {
+  test.beforeEach(async () => {
+    const created = await createV1T11Harness({ projectId: PROJECT_ID });
+    environment = created.environment;
+    hub = created.hub;
+    await hub.reset();
+  });
+
+  test.afterEach(async () => { await environment?.cleanup(); });
+
+  test('hydrates the real app from the simple namespace and keeps the legacy worker off', async ({ browser }) => {
+    const email = nextEmail();
+    const password = 'simple-app-password';
+    const account = await signUp(email, password);
+    const state = createSingleEventState('Evento simple inicial', 'ev_simple_app');
+    await hub.seedUser({ uid: account.localId, generationId: GENERATION, state });
+    await seedSimple(account.localId, state);
+    const session = await openSimpleApp(browser, { email, password, uid: account.localId });
+
+    expect(await session.page.evaluate(() => window.EstudoApp.simpleRuntime.session.mode)).toBe('simple');
+    expect(await session.page.evaluate(() =>
+      window.EstudoApp.simpleRuntime.projection.serverSeen.eventos)).toBe(true);
+    await expect.poll(() => session.page.evaluate(() => window.state.eventos[0].titulo))
+      .toBe('Evento simple inicial');
+    await session.context.close();
+  });
+
+  test('creates an event through the real dispatcher and confirms the simple document', async ({ browser }) => {
+    const email = nextEmail();
+    const password = 'simple-app-password';
+    const account = await signUp(email, password);
+    const state = createSingleEventState('Evento simple inicial', 'ev_simple_app');
+    await hub.seedUser({ uid: account.localId, generationId: GENERATION, state });
+    await seedSimple(account.localId, state);
+    const session = await openSimpleApp(browser, { email, password, uid: account.localId });
+
+    await session.page.evaluate(() => window.EstudoApp.navigate('med'));
+    await session.page.locator('[data-action="open-add-event"]').first().click();
+    await session.page.locator('#event-titulo').fill('Evento criado pela interface');
+    await session.page.locator('#event-data').fill('2026-12-10');
+    await session.page.locator('[data-action="save-event"]').click();
+
+    await expect.poll(() => session.page.evaluate(() =>
+      window.state.eventos.some(event => event.titulo === 'Evento criado pela interface')), {
+      timeout: 20_000,
+    }).toBe(true);
+    const eventId = await session.page.evaluate(() =>
+      window.state.eventos.find(event => event.titulo === 'Evento criado pela interface')?.id);
+    const remoteFromClient = await session.page.evaluate(async ({ uid, eventId, generation }) => {
+      const sdk = await import('/vendor/firebase-client.bundle.js?v=8.37');
+      const db = window.EstudoApp.simpleRuntime.session.db;
+      const ref = sdk.doc(db, 'users', uid, 'v1SimpleNamespaces', generation, 'eventos', eventId);
+      const snapshot = await sdk.getDocFromServer(ref);
+      return snapshot.exists() ? snapshot.data() : null;
+    }, { uid: account.localId, eventId, generation: GENERATION });
+    expect(remoteFromClient).toMatchObject({ titulo: 'Evento criado pela interface' });
+    await session.context.close();
+  });
+
+  test('sends a verified backup through the immutable local Worker button', async ({ browser }) => {
+    const email = nextEmail();
+    const password = 'simple-app-password';
+    const account = await signUp(email, password);
+    const state = createSingleEventState('Backup simple', 'ev_simple_backup');
+    state.config = { ...state.config, cfUrl: 'http://127.0.0.1:8787',
+      cfToken: 'synthetic-backup-token' };
+    await hub.seedUser({ uid: account.localId, generationId: GENERATION, state });
+    await seedSimple(account.localId, state);
+    const session = await openSimpleApp(browser, {
+      email, password, uid: account.localId, expectedEventId: 'ev_simple_backup',
+    });
+    await session.page.evaluate(() => window.EstudoApp.navigate('config'));
+    const button = session.page.locator('[data-action="simple-cloudflare-backup"]');
+    await expect(button).toBeVisible();
+    await button.click();
+    await expect(session.page.locator('.toast')).toContainText(/Backup independente|verificado/i, {
+      timeout: 20_000,
+    });
+    await session.context.close();
+  });
+
+  test('manual Firestore button confirms the SDK barrier and reports offline pending', async ({ browser }) => {
+    const email = nextEmail();
+    const password = 'simple-app-password';
+    const account = await signUp(email, password);
+    const state = createSingleEventState('Manual Firestore', 'ev_simple_firestore');
+    await hub.seedUser({ uid: account.localId, generationId: GENERATION, state });
+    await seedSimple(account.localId, state);
+    const session = await openSimpleApp(browser, {
+      email, password, uid: account.localId, expectedEventId: 'ev_simple_firestore',
+    });
+    await session.page.evaluate(() => window.EstudoApp.navigate('config'));
+    const button = session.page.getByTestId('simple-firestore-sync-now');
+    await expect(button).toBeVisible();
+    await button.click();
+    await expect.poll(() => session.page.evaluate(() =>
+      [...document.querySelectorAll('.toast')].map(item => item.textContent))).toContainEqual(
+      expect.stringMatching(/Dados atualizados na nuvem|Tudo sincronizado/i));
+
+    await session.context.setOffline(true);
+    await button.click();
+    await expect.poll(() => session.page.evaluate(() =>
+      [...document.querySelectorAll('.toast')].map(item => item.textContent))).toContainEqual(
+      expect.stringMatching(/Ainda há alterações|pendente|offline|disponibilidade/i));
+    await session.context.setOffline(false);
+    await button.click();
+    await expect.poll(() => session.page.evaluate(() =>
+      [...document.querySelectorAll('.toast')].map(item => item.textContent))).toContainEqual(
+      expect.stringMatching(/Dados atualizados na nuvem|Tudo sincronizado/i));
+    await session.context.close();
+  });
+
+  test('reopens a verified simple projection offline without starting the legacy writer', async ({ browser }) => {
+    const email = nextEmail();
+    const password = 'simple-app-password';
+    const account = await signUp(email, password);
+    const state = createSingleEventState('Offline simple', 'ev_simple_offline');
+    await hub.seedUser({ uid: account.localId, generationId: GENERATION, state });
+    await seedSimple(account.localId, state);
+    const session = await openSimpleApp(browser, {
+      email, password, uid: account.localId, expectedEventId: 'ev_simple_offline',
+      allowServiceWorker: true,
+    });
+    await expect.poll(() => session.page.evaluate(() => Boolean(localStorage.getItem(
+      'estudo_simple_authority_v1')))).toBe(true);
+    await session.page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+      if (!navigator.serviceWorker.controller) {
+        await new Promise(resolve => {
+          navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true });
+        });
+      }
+    });
+    await session.context.setOffline(true);
+    await session.page.reload({ waitUntil: 'domcontentloaded' });
+    await session.page.waitForFunction(() => Boolean(window.EstudoApp?.simpleRuntime), null,
+      { timeout: 25_000 });
+    await expect.poll(() => session.page.evaluate(() =>
+      window.EstudoApp.simpleRuntime.session.mode)).toBe('simple');
+    await expect.poll(() => session.page.evaluate(() =>
+      window.state?.eventos?.some(event => event.id === 'ev_simple_offline'))).toBe(true);
+    await session.context.setOffline(false);
+    await session.context.close();
+  });
+});

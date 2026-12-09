@@ -54,3 +54,22 @@ export function endAction(token, options) {
   if (token === null || token === undefined) return null;
   return installedBridge?.end(token, options) ?? null;
 }
+
+/**
+ * Capture a synchronous user intent that is not dispatched as a data-action.
+ * The returned value is preserved; command submission continues in background
+ * so UI callbacks keep their existing synchronous contract.
+ */
+export function runUserIntent(action, operation) {
+  if (typeof operation !== 'function') throw new TypeError('User intent requires an operation.');
+  const token = beginAction(action);
+  let value;
+  try {
+    value = operation();
+  } catch (error) {
+    if (token) void endAction(token, { succeeded: false });
+    throw error;
+  }
+  if (token) void endAction(token, { succeeded: value !== false });
+  return value;
+}

@@ -204,8 +204,13 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
   function subscribe(kind, callback) {
     if (!DOMAIN_KINDS.has(kind) || typeof callback !== 'function') throw new TypeError('Subscription requires an allowlisted kind and callback.');
     const ref = sdk.collection(db, 'users', scope.uid, 'v1SimpleNamespaces', scope.generation, kind);
-    return sdk.onSnapshot(ref, snapshot => callback({
+    // Metadata-only snapshots are required to prove that a cache snapshot was
+    // later confirmed by the server even when the documents did not change.
+    return sdk.onSnapshot(ref, { includeMetadataChanges: true }, snapshot => callback({
       uid: scope.uid, generation: scope.generation, kind,
+      documents: (snapshot.docs || []).map(item => ({
+        id: item.id, data: cleanData(item.data()),
+      })),
       changes: (snapshot.docChanges?.() || []).map(change => ({ type: change.type, id: change.doc.id,
         data: change.type === 'removed' ? undefined : cleanData(change.doc.data()) })),
       metadata: { fromCache: snapshot.metadata?.fromCache ?? null, hasPendingWrites: snapshot.metadata?.hasPendingWrites === true },

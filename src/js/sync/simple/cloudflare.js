@@ -1,6 +1,39 @@
 import { buildBackupEnvelope, validateBackupEnvelope } from './backup.js';
 import { sha256Utf8 } from '../v1-next/sha256.js';
 
+/** Candidate transport for the immutable Worker; no legacy KV key is touched. */
+export function createCloudflareHttpTransport({ baseUrl, token, fetchRef = globalThis.fetch } = {}) {
+  const normalizedBase = typeof baseUrl === 'string' ? baseUrl.replace(/\/+$/, '') : '';
+  if (!/^https?:\/\//i.test(normalizedBase) || typeof token !== 'string' || !token ||
+    typeof fetchRef !== 'function') {
+    throw new TypeError('Cloudflare transport requires an HTTP base URL, token and fetch.');
+  }
+  const root = `${normalizedBase}/`;
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  return {
+    capabilities: { immutableSnapshots: true },
+    async getSnapshot(id, options = {}) {
+      const response = await fetchRef(new URL(`backup/${encodeURIComponent(id)}`, root), {
+        headers, signal: options.signal,
+      });
+      if (response.status === 404) return null;
+      if (!response.ok) throw Object.assign(new Error('Cloudflare snapshot read failed'), {
+        status: response.status,
+      });
+      return response.json();
+    },
+    async putSnapshot(envelope, options = {}) {
+      const response = await fetchRef(new URL('backup', root), {
+        method: 'POST', headers, body: JSON.stringify(envelope), signal: options.signal,
+      });
+      let payload = null;
+      try { payload = await response.json(); } catch { /* status remains authoritative */ }
+      if (!response.ok) return { accepted: false, status: response.status, ...(payload || {}) };
+      return payload;
+    },
+  };
+}
+
 const inFlight = new Map();
 const tails = new Map();
 const LOCAL_BACKUP_HINT = ' Use Exportar local para guardar também uma cópia JSON.';
