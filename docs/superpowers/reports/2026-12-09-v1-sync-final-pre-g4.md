@@ -1,9 +1,13 @@
 # Estudo Organizado V1 — fechamento final pré-G4
 
 **Data:** 09/12/2026
+
 **Candidato:** `9e446b7274839777f1d2fd4dbfc98b0fcaa9d2bf` — versão `10.78`
+
 **Produção:** `0b50d74bc1bb3eade28019d3d78d8cc447f7de7a` — 10.21
+
 **Classificação:** `V1_PRE_G4_READY_WITH_EXPLICIT_RESIDUAL_RISKS`
+
 **G4:** não autorizado. Nenhum push, deploy, alteração de Rules remotas, migração real ou ativação do protocolo novo foi executado.
 
 ## 1. Resultado

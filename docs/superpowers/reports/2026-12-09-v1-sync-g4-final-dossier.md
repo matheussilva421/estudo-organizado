@@ -1,10 +1,15 @@
 # Dossiê de autorização G4 — Estudo Organizado V1
 
 **Data:** 09/12/2026
+
 **Candidato de código:** `9e446b7274839777f1d2fd4dbfc98b0fcaa9d2bf`
+
 **Versão:** 10.78
+
 **Produção:** 10.21 — `0b50d74bc1bb3eade28019d3d78d8cc447f7de7a`
+
 **Classificação:** `V1_PRE_G4_READY_WITH_EXPLICIT_RESIDUAL_RISKS`
+
 **Decisão solicitada:** autorizar ou recusar a migração controlada. Nada remoto foi executado.
 
 ## 1. O que está comprovado

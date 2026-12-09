@@ -1,8 +1,11 @@
 # Revisão independente final — Estudo Organizado V1
 
 **Data:** 09/12/2026
+
 **Candidato final:** `9e446b7274839777f1d2fd4dbfc98b0fcaa9d2bf`
+
 **Versão:** 10.78
+
 **Veredito:** **APPROVED** por dois revisores independentes, sem P0/P1 material remanescente nos pontos revisados.
 
 ## Achados P1 corrigidos durante a revisão
