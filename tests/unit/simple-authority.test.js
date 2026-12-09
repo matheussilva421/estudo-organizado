@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { classifyAuthority } from '../../src/js/sync/simple/session.js';
 
 const scope = { uid: 'uid-a', generation: 'gen-a' };
@@ -39,5 +41,20 @@ describe('simple cutover authority classification', () => {
     expect(classifyAuthority({ ...control('simple'), generationId: '' }, 1, scope)).toBe('blocked');
     expect(classifyAuthority({ ...control('simple'), schemaVersion: '1' }, 1, scope)).toBe('blocked');
     expect(classifyAuthority(control('simple'), 1, { generation: 'gen-a' })).toBe('blocked');
+  });
+
+  it('resolves the server control before the app can start the legacy writer', () => {
+    const source = readFileSync(join(process.cwd(), 'src/js/app.js'), 'utf8');
+    const readAt = source.indexOf('v1Authority = await inspectCutoverAuthority({');
+    const completeAt = source.indexOf('return completeInitialization({', readAt);
+
+    expect(source).toContain('getDocFromServer');
+    expect(source).toContain('createFirestoreCutoverReader');
+    expect(source).toContain('V1_BOOTSTRAP_TEST_CONFIG');
+    expect(source).toContain("testConfig?.enabled === true");
+    expect(source).toContain('isSyntheticRuntime()');
+    expect(readAt).toBeGreaterThan(-1);
+    expect(completeAt).toBeGreaterThan(readAt);
+    expect(source).toMatch(/if \(authority === 'legacy'\) \{\s*void startV1Sync\(/);
   });
 });

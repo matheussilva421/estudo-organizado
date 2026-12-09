@@ -1,4 +1,4 @@
-const APP_VERSION = '10.68';
+const APP_VERSION = '10.70';
 const CACHE_NAME = `estudo-organizado-v${APP_VERSION}`;
 
 const ASSET_PATHS = [
@@ -141,6 +141,19 @@ const ASSET_PATHS = [
   './js/sync/v1-next/sha256.js',
   './js/sync/v1-next/status.js',
   './js/sync/v1-next/worker.js',
+  './js/sync/simple/authority.js',
+  './js/sync/simple/action-bridge.js',
+  './js/sync/simple/backup.js',
+  './js/sync/simple/cloudflare.js',
+  './js/sync/simple/domain-commands.js',
+  './js/sync/simple/manual-firestore.js',
+  './js/sync/simple/migration.js',
+  './js/sync/simple/projection.js',
+  './js/sync/simple/recovery.js',
+  './js/sync/simple/repository.js',
+  './js/sync/simple/reta-final.js',
+  './js/sync/simple/session.js',
+  './js/sync/simple/status.js',
   './js/utils.js',
   './js/ui-state.js',
   './js/views.js',
@@ -230,6 +243,28 @@ function isShellAssetRequest(url) {
   );
 }
 
+async function matchCachedAsset(cache, request) {
+  const exact = await cache.match(request);
+  if (exact) return exact;
+  const unversioned = await cache.match(request, { ignoreSearch: true });
+  if (unversioned) return unversioned;
+  if (typeof cache.keys !== 'function') return undefined;
+  const target = new URL(request.url);
+  for (const key of await cache.keys()) {
+    let candidate;
+    try {
+      candidate = new URL(key.url);
+    } catch {
+      continue;
+    }
+    if (candidate.origin === target.origin && candidate.pathname === target.pathname) {
+      const match = await cache.match(key);
+      if (match) return match;
+    }
+  }
+  return undefined;
+}
+
 // Install Event
 self.addEventListener('install', (evt) => {
   evt.waitUntil(
@@ -301,7 +336,7 @@ function staleWhileRevalidate(request) {
 
 function cacheFirst(request) {
   return caches.open(CACHE_NAME).then(async (cache) => {
-    const cached = await cache.match(request);
+    const cached = await matchCachedAsset(cache, request);
     if (cached) return cached;
     return fetch(request).then((res) => {
       if (res.ok) {
@@ -333,8 +368,7 @@ function assetCachePolicy(request) {
 
 function revalidateWithCache(request) {
   return caches.open(CACHE_NAME).then(async (cache) => {
-    const cached = await cache.match(request) ||
-      await cache.match(request, { ignoreSearch: true });
+    const cached = await matchCachedAsset(cache, request);
     try {
       const response = await fetch(request);
       if (response.ok) cache.put(request, response.clone()).catch(() => {});

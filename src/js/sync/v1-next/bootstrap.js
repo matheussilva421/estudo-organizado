@@ -10,6 +10,7 @@ import {
   fetchGenerationRecords,
   getCurrentGeneration,
 } from './remote.js';
+import { classifyAuthority } from '../simple/authority.js';
 
 const TOKEN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const COLLECTIONS = [
@@ -344,6 +345,72 @@ export async function reconcileRemoteDelta(
     now,
   });
   return outcome;
+}
+
+/** Read the cutover control from the server; cache is intentionally not accepted. */
+export function createFirestoreCutoverReader({ db, firestore } = {}) {
+  if (!db || typeof firestore?.doc !== 'function' ||
+    typeof firestore?.getDocFromServer !== 'function') {
+    throw new TypeError('Cutover reader requires Firestore and getDocFromServer.');
+  }
+  return async function readCutoverControl(uid) {
+    if (typeof uid !== 'string' || !TOKEN.test(uid)) {
+      throw new TypeError('Cutover reader requires a valid UID.');
+    }
+    const ref = firestore.doc(db, 'users', uid, 'v1SimpleControl', 'current');
+    const snapshot = await firestore.getDocFromServer(ref);
+    if (!snapshot || typeof snapshot.exists !== 'function') {
+      throw new TypeError('Cutover control snapshot is invalid.');
+    }
+    if (!snapshot.exists()) return null;
+    return typeof snapshot.data === 'function' ? snapshot.data() : snapshot.data;
+  };
+}
+
+/** Resolve authority and retain a safe reason for local-only boot states. */
+export async function inspectCutoverAuthority({
+  uid,
+  generationId,
+  readControl,
+  clientVersion = 1,
+  timeoutMs = 4000,
+  setTimeoutRef = globalThis.setTimeout,
+  clearTimeoutRef = globalThis.clearTimeout,
+} = {}) {
+  if (typeof uid !== 'string' || !TOKEN.test(uid) ||
+    typeof generationId !== 'string' || !TOKEN.test(generationId) ||
+    typeof readControl !== 'function') {
+    return { authority: 'blocked', reason: 'V1_AUTHORITY_INVALID_SCOPE' };
+  }
+  let control;
+  let timer = null;
+  try {
+    control = await Promise.race([
+      Promise.resolve().then(() => readControl(uid)),
+      new Promise((_, reject) => {
+        timer = setTimeoutRef(() => reject(Object.assign(
+          new Error('Authority control read timed out'),
+          { code: 'V1_AUTHORITY_TIMEOUT' },
+        )), Math.max(1, Number(timeoutMs) || 4000));
+      }),
+    ]);
+  } catch {
+    return { authority: 'blocked', reason: 'V1_AUTHORITY_UNAVAILABLE' };
+  } finally {
+    if (timer !== null) clearTimeoutRef?.(timer);
+  }
+  const authority = classifyAuthority(control, clientVersion, {
+    uid,
+    generation: generationId,
+  });
+  return authority === 'blocked'
+    ? { authority, reason: 'V1_AUTHORITY_INVALID' }
+    : { authority, reason: null };
+}
+
+/** Resolve authority exclusively from a server-confirmed control read. */
+export async function resolveCutoverAuthority(options = {}) {
+  return (await inspectCutoverAuthority(options)).authority;
 }
 
 /** Dev flag plus the authorized production host after cutover. */

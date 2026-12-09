@@ -48,7 +48,10 @@ import { syncRetaFinalToEventos } from './logic/reta-final.js';
 import { reconcileDerivedStateOnBoot } from './app/boot-reconciliation.js';
 import { consumeDerivedRecoveryPending } from './store/boot-recovery.js';
 import {
+  V1_BOOTSTRAP_TEST_CONFIG,
   bootstrapConfiguredV1Generation,
+  createFirestoreCutoverReader,
+  inspectCutoverAuthority,
   isV1AuthFailure,
   isV1SyncEnabled,
   runV1FirstAccessLifecycle,
@@ -59,10 +62,12 @@ import {
   observeFirebaseIdToken,
 } from './firebase/firebase-client.js?v=8.37';
 import { wireFirestores } from './sync/v1-next/remote.js';
+import { isSyntheticRuntime } from './sync/simple/authority.js';
 import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   getDocsFromServer,
   onSnapshot,
@@ -74,6 +79,7 @@ const V1_FIRESTORE_SDK = Object.freeze({
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   getDocsFromServer,
   onSnapshot,
@@ -192,12 +198,25 @@ async function completeInitialization(options = {}) {
   if (options.v1Context) {
     installV1BlockedStatusGate();
     await initializeV1SyncStatus(options.v1Context);
-    void startV1Sync({
-      ...options.v1Context,
-      remoteApi: options.runtimeRemoteApi,
-    }).catch((error) => {
-      console.error('Falha ao iniciar worker V1:', error);
-    });
+    const authority = options.v1Authority?.authority;
+    if (authority === 'legacy') {
+      void startV1Sync({
+        ...options.v1Context,
+        remoteApi: options.runtimeRemoteApi,
+      }).catch((error) => {
+        console.error('Falha ao iniciar worker V1:', error);
+      });
+    } else {
+      document.dispatchEvent(new CustomEvent('app:primarySyncStatus', {
+        detail: {
+          mode: 'v1',
+          status: 'degraded',
+          reason: options.v1Authority?.reason || 'V1_AUTHORITY_HOLD',
+          uid: options.v1Context.uid,
+          generationId: options.v1Context.generationId,
+        },
+      }));
+    }
   } else {
     initFirestoreSync();
   }
@@ -339,11 +358,43 @@ export function init(options = {}) {
         noteV1ChangeBaseline(state);
       },
       release: result => { if (version === session) return releaseV1FirstAccess(result); },
-    }).then(result => {
+    }).then(async result => {
       if (result?.status !== 'ready' || version !== session || v1GenerationBlocked) return;
+      let v1Authority;
+      const testConfig = (options.windowRef || globalThis.window)?.[V1_BOOTSTRAP_TEST_CONFIG] ||
+        globalThis.window?.[V1_BOOTSTRAP_TEST_CONFIG];
+      if (testConfig?.enabled === true && isSyntheticRuntime() &&
+        typeof options.readCutoverControl !== 'function' &&
+        typeof testConfig.readCutoverControl !== 'function') {
+        v1Authority = { authority: 'legacy', reason: null };
+      } else {
+        try {
+          let readControl = options.readCutoverControl;
+          if (typeof readControl !== 'function' && isSyntheticRuntime() &&
+            typeof testConfig?.readCutoverControl === 'function') {
+            readControl = testConfig.readCutoverControl;
+          }
+          if (typeof readControl !== 'function') {
+            const services = (options.initFirebaseServices || initFirebaseServices)();
+            readControl = createFirestoreCutoverReader({
+              db: services?.db,
+              firestore: V1_FIRESTORE_SDK,
+            });
+          }
+          v1Authority = await inspectCutoverAuthority({
+            uid: result.uid,
+            generationId: result.generationId,
+            readControl,
+          });
+        } catch {
+          v1Authority = { authority: 'blocked', reason: 'V1_AUTHORITY_UNAVAILABLE' };
+        }
+      }
+      if (version !== session || v1GenerationBlocked) return;
       return completeInitialization({
         v1Context: { uid: result.uid, generationId: result.generationId, authFailure },
         runtimeRemoteApi: result.runtimeRemoteApi || options.remoteApi,
+        v1Authority,
       });
     });
   }

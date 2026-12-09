@@ -34,6 +34,7 @@ async function loadServiceWorker() {
   shellCache = {
     addAll: vi.fn(() => Promise.resolve()),
     match: vi.fn(() => Promise.resolve(undefined)),
+    keys: vi.fn(() => Promise.resolve([])),
     put: vi.fn(() => Promise.resolve()),
   };
   globalThis.caches = {
@@ -122,6 +123,23 @@ describe('service worker fetch routing', () => {
     expect(shellCache.match.mock.calls[0][0].url).toBe(evt.request.url);
     expect(shellCache.match.mock.calls[1][0].url).toBe(evt.request.url);
     expect(shellCache.match.mock.calls[1][1]).toEqual({ ignoreSearch: true });
+  });
+
+  it('finds a versioned precache entry for an unversioned immutable asset', async () => {
+    const onFetch = await loadServiceWorker();
+    const cached = { body: 'cached app' };
+    const cacheKey = { url: new URL('/js/app.js?v=10.68', globalThis.self.location.origin).toString() };
+    shellCache.match.mockImplementation(request =>
+      Promise.resolve(request === cacheKey ? cached : undefined)
+    );
+    shellCache.keys.mockResolvedValue([cacheKey]);
+    globalThis.fetch = vi.fn(() => Promise.reject(new Error('offline')));
+    const evt = fakeEvent('/js/app.js', { destination: 'script' });
+
+    onFetch(evt);
+
+    await expect(evt.respondWith.mock.calls[0][0]).resolves.toBe(cached);
+    expect(shellCache.keys).toHaveBeenCalled();
   });
 
   it('serves the direct root shell instead of a redirected index when offline', async () => {

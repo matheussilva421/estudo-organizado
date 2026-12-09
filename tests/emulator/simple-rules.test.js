@@ -16,6 +16,10 @@ const simpleRoot = `users/${uid}/v1SimpleNamespaces/${generation}`;
 const legacyRoot = `users/${uid}/v1SyncNamespaces/legacy-generation`;
 const entityKey = 'evento:legacy-event';
 const entityId = Buffer.from(entityKey).toString('hex');
+const simpleEvent = {
+  id: 'event-1', titulo: 'Evento sintético', data: '2026-12-08',
+  status: 'agendado', tempoAcumulado: 0,
+};
 const digest = data => createHash('sha256').update(data ?? 'null').digest('hex');
 let environment;
 let owner;
@@ -46,6 +50,14 @@ async function setControlAsAdmin(state, generationId = generation) {
   const ref = doc(admin, controlPath);
   if (state === 'legacy') await setDoc(ref, control(state, generationId));
   else await updateDoc(ref, { state });
+}
+
+async function expectValidWrite(label, operation) {
+  try {
+    await assertSucceeds(operation);
+  } catch (error) {
+    throw new Error(`${label}: ${error?.message || error}`);
+  }
 }
 
 beforeAll(async () => {
@@ -105,7 +117,7 @@ it.skipIf(!emulatorAvailable)('fences legacy and new writes across the monotonic
     setDoc(guardPath, { ...guard, checkedAt: 'blocked' }),
     updateDoc(entityPath, { ...legacyEntity, revision: 2, payload: { id: 'changed' } }),
     writeLegacyOperation(owner, 2, 'legacy-op-2'),
-    setDoc(doc(owner, simpleRoot, 'eventos', 'event-1'), { id: 'event-1' }),
+    setDoc(doc(owner, simpleRoot, 'eventos', 'event-1'), simpleEvent),
   ]) await assertFails(write);
   await assertSucceeds(getDoc(legacyPath));
   await assertSucceeds(getDoc(entityPath));
@@ -115,9 +127,53 @@ it.skipIf(!emulatorAvailable)('fences legacy and new writes across the monotonic
   await assertFails(updateDoc(clientControl, { state: 'legacy' }));
   await assertFails(updateDoc(doc(admin, controlPath), { state: 'maintenance' }));
   await assertFails(updateDoc(doc(admin, controlPath), { generationId: 'new-generation' }));
-  await assertSucceeds(setDoc(doc(owner, simpleRoot, 'eventos', 'event-1'), { id: 'event-1' }));
+  await expectValidWrite('evento válido', setDoc(doc(owner, simpleRoot, 'eventos', 'event-1'), simpleEvent));
+  await expectValidWrite('edital válido', setDoc(doc(owner, simpleRoot, 'editais', 'ed-1'), {
+    id: 'ed-1', nome: 'Edital sintético', disciplinas: [],
+  }));
+  await expectValidWrite('disciplina válida', setDoc(doc(owner, simpleRoot, 'disciplinas', 'disc-1'), {
+    id: 'disc-1', nome: 'Disciplina sintética', editalId: 'ed-1',
+    position: 0, assuntos: [], aulas: [],
+  }));
+  await expectValidWrite('hábito válido', setDoc(doc(owner, simpleRoot, 'habitos', 'questoes:q-1'), {
+    id: 'q-1', category: 'questoes', data: '2026-12-08', eventoId: 'event-1',
+  }));
+  await expectValidWrite('bloco válido', setDoc(doc(owner, simpleRoot, 'retaFinalBlocos', 'rf-1'), {
+    id: 'rf-1', position: 0, minutos: 30, topicos: [], status: 'pendente',
+  }));
+  await expectValidWrite('meta planejamento válido', setDoc(doc(owner, simpleRoot, 'meta', 'planejamento'), {
+    ativo: false, disciplinas: [],
+  }));
+  await expectValidWrite('meta raiz válida', setDoc(doc(owner, simpleRoot, 'meta', '$root'), {
+    planejamentoArquivado: null, revisoes: [], arquivo: [],
+  }));
+  await expectValidWrite('tombstone válido', setDoc(doc(owner, simpleRoot, 'tombstones', 'root:edital:deleted'), {
+    source: 'root', type: 'edital', id: 'deleted',
+  }));
+  await expectValidWrite('meta config válida', setDoc(doc(owner, simpleRoot, 'meta', 'config'), {
+    visualizacao: 'mes', entityTombstones: [],
+  }));
+  await assertFails(setDoc(doc(owner, simpleRoot, 'eventos', 'bad-event'), {
+    id: 'bad-event', titulo: 'Inválido', data: '08/12/2026',
+  }));
+  await assertFails(setDoc(doc(owner, simpleRoot, 'editais', 'bad-edital'), {
+    id: 'bad-edital', nome: 'Inválido', disciplinas: 'not-a-list',
+  }));
+  await assertFails(setDoc(doc(owner, simpleRoot, 'disciplinas', 'bad-disc'), {
+    id: 'bad-disc', nome: 'Inválida', editalId: 'ed-1', position: -1,
+    assuntos: [], aulas: [],
+  }));
+  await assertFails(setDoc(doc(owner, simpleRoot, 'meta', 'unexpected'), {
+    ativo: true,
+  }));
+  await assertFails(setDoc(doc(owner, simpleRoot, 'meta', 'planejamento'), {
+    ativo: 'true',
+  }));
+  await assertFails(setDoc(doc(owner, simpleRoot, 'eventos', 'event-secret'), {
+    ...simpleEvent, id: 'event-secret', cfToken: 'must-not-be-persisted',
+  }));
   await assertFails(setDoc(doc(owner, 'users', uid, 'v1SimpleNamespaces', 'inactive-generation',
-    'eventos', 'event-1'), { id: 'stale' }));
+    'eventos', 'event-1'), { ...simpleEvent, id: 'stale' }));
   await assertFails(setDoc(legacyPath, { ...snapshot, payloadUpdatedAt: 'still-blocked' }));
   await assertFails(deleteDoc(doc(admin, controlPath)));
 

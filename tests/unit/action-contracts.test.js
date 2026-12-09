@@ -401,6 +401,19 @@ describe('data-action contracts', () => {
       './js/registro-sessao/modal-renderer.js',
       './js/registro-sessao/session-save.js',
       './js/sync/sync-history.js',
+      './js/sync/simple/authority.js',
+      './js/sync/simple/action-bridge.js',
+      './js/sync/simple/backup.js',
+      './js/sync/simple/cloudflare.js',
+      './js/sync/simple/domain-commands.js',
+      './js/sync/simple/manual-firestore.js',
+      './js/sync/simple/migration.js',
+      './js/sync/simple/projection.js',
+      './js/sync/simple/recovery.js',
+      './js/sync/simple/repository.js',
+      './js/sync/simple/reta-final.js',
+      './js/sync/simple/session.js',
+      './js/sync/simple/status.js',
     ];
 
     for (const mod of requiredModules) {
@@ -416,6 +429,17 @@ describe('data-action contracts', () => {
     );
     expect(swRegisterSource).toMatch(
       /controllerchange[\s\S]*if \(!hadServiceWorkerController\) return;/
+    );
+  });
+
+  it('loads the importing service-worker registrar as a module', () => {
+    const indexSource = read('src/index.html');
+
+    expect(indexSource).toMatch(
+      /<script\s+type="module"\s+src="js\/sw-register\.js\?v=[\d.]+"\s*><\/script>/
+    );
+    expect(indexSource).not.toMatch(
+      /<script\s+src="js\/sw-register\.js\?v=[\d.]+"\s+defer\s*><\/script>/
     );
   });
 
