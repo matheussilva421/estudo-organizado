@@ -254,18 +254,18 @@ describe('manual independent Cloudflare snapshots', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('same_id_different_hash_rejected', async () => {
-    const uuid = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValue('fixed-backup-id');
+  it('different_content_yields_distinct_content_addressed_ids', async () => {
     const transport = fakeTransport();
     const original = fixture();
     const first = await syncCloudflareNow({ ...original, transport });
     const changedState = createBaseState({ schemaVersion: 12, eventos: [{ id: 'different', titulo: 'Outro' }] });
     const changed = fixture(baseScope, changedState);
     const second = await syncCloudflareNow({ ...changed, transport });
-    expect(uuid).toHaveBeenCalled();
-    expect(first.backupId).toBe('fixed-backup-id');
-    expect(second.state).toBe('blocked');
-    expect(second.detail).toMatch(/hash|diverg|imut/i);
+    expect(first.state).toBe('verified');
+    expect(second.state).toBe('verified');
+    expect(first.backupId).not.toBe(second.backupId);
+    expect(transport.snapshots.has(first.backupId)).toBe(true);
+    expect(transport.snapshots.has(second.backupId)).toBe(true);
     expect(transport.snapshots.get(first.backupId).data.eventos).toEqual([]);
   });
 });

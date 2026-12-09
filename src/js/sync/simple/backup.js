@@ -124,23 +124,14 @@ function freezeDeep(value) {
   return value;
 }
 
-function createBackupId() {
-  if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID();
-  const bytes = new Uint8Array(16);
-  if (typeof globalThis.crypto?.getRandomValues === 'function') {
-    globalThis.crypto.getRandomValues(bytes);
-  } else {
-    for (let index = 0; index < bytes.length; index++) bytes[index] = Math.random() * 256;
-  }
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
 function hashable(envelope) {
   const { contentHash: _contentHash, ...unsigned } = envelope;
   return unsigned;
+}
+
+function backupIdentity(envelope) {
+  const { backupId: _backupId, contentHash: _contentHash, ...unsigned } = envelope;
+  return sha256Utf8(canonicalJson(unsigned));
 }
 
 function readRecoveryState(recovery) {
@@ -238,7 +229,6 @@ export async function buildBackupEnvelope({ projection, recovery, scope, allowPa
     format: FORMAT,
     envelopeVersion: ENVELOPE_VERSION,
     schemaVersion: validation.schemaVersion,
-    backupId: createBackupId(),
     createdAt: new Date().toISOString(),
     scope: sanitize(structuredClone(scope)),
     completeness: normalizeCompleteness(captured.completeness, captured.data, label),
@@ -249,6 +239,7 @@ export async function buildBackupEnvelope({ projection, recovery, scope, allowPa
   if (label === 'partial') envelope.partialLabel = PARTIAL_LABEL;
   const recoveryData = recoveryEnvelope(recovery, pendingUnconfirmed);
   if (recoveryData) envelope.recovery = recoveryData;
+  envelope.backupId = backupIdentity(envelope);
   envelope.contentHash = sha256Utf8(canonicalJson(hashable(envelope)));
   return freezeDeep(envelope);
 }

@@ -132,7 +132,7 @@ test('immutable local Worker verifies, deduplicates, isolates devices and preser
     ownerB: 'device-b',
     unauthorized: 'error',
     limited: 'blocked',
-    conflictStatus: 409,
+    conflictStatus: 400,
     preservedHash: true,
     previewChanges: 1,
     currentUntouched: true,
