@@ -44,6 +44,7 @@ describe('manual Firestore confirmation for simple runtime', () => {
     const first = syncFirestoreNow(context);
     const second = syncFirestoreNow(context);
     expect(second).toBe(first);
+    await Promise.resolve();
     expect(context.repository.confirmPending).toHaveBeenCalledTimes(1);
     barrier.resolve();
     await expect(first).resolves.toMatchObject({ state: 'confirmed' });
@@ -136,6 +137,7 @@ describe('manual Firestore confirmation for simple runtime', () => {
     const second = syncFirestoreNow(context);
 
     expect(second).not.toBe(first);
+    await Promise.resolve();
     expect(context.repository.confirmPending).toHaveBeenCalledTimes(2);
     firstBarrier.resolve();
     secondBarrier.resolve();

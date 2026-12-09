@@ -8,6 +8,7 @@ import {
 } from './projection.js?v=8.37';
 import { createActionBridge, installActionBridgeForHarness } from './action-bridge.js?v=8.37';
 import { deriveSimpleStatus } from './status.js';
+import { discoverLegacyReturn, preserveLegacyReturn } from './legacy-recovery.js';
 
 export const SIMPLE_KINDS = Object.freeze([
   'editais', 'disciplinas', 'eventos', 'habitos',
@@ -61,9 +62,14 @@ export async function startSimpleRuntime({
   let session = null;
   let bridgeDispose = null;
   let lastResult = null;
+  let legacyRecoveryPlan = null;
+  let legacyRecoveryPromise = null;
   let activeUid = null;
   let activeEpoch = 0;
   const subscriptions = [];
+  const setOnline = () => { scope.online = globalThis.navigator?.onLine !== false; };
+  globalThis.addEventListener?.('online', setOnline);
+  globalThis.addEventListener?.('offline', setOnline);
   const scope = {
     generation: generationId,
     online: globalThis.navigator?.onLine !== false,
@@ -118,6 +124,7 @@ export async function startSimpleRuntime({
           catch (error) { onError?.(error); }
         }
         emitStatus(onStatus, projection);
+        if (getCompleteness(projection).source === 'server') void scanLegacyReturn();
       }));
     }
     bridgeDispose = installActionBridgeForHarness(createActionBridge({
@@ -130,6 +137,37 @@ export async function startSimpleRuntime({
         emitStatus(onStatus, projection, { result });
       },
     }));
+  };
+
+  const scanLegacyReturn = () => {
+    if (legacyRecoveryPromise) return legacyRecoveryPromise;
+    if (disposed || !repository || !projection ||
+      getCompleteness(projection).source !== 'server') return Promise.resolve(null);
+    legacyRecoveryPromise = (async () => {
+      try {
+        const plan = await discoverLegacyReturn({
+          uid: activeUid, generation: generationId, projection,
+        });
+        if (!plan || disposed) {
+          legacyRecoveryPromise = null;
+          return null;
+        }
+        legacyRecoveryPlan = plan;
+        const preserved = await preserveLegacyReturn({ repository, plan });
+        if (preserved.preserved > 0) {
+          lastResult = { status: 'conflict', recoverable: true,
+            legacyReturn: true, preserved: preserved.preserved };
+          emitStatus(onStatus, projection, { result: lastResult,
+            legacyRecovery: plan.summary });
+        }
+        return plan;
+      } catch (error) {
+        // Legacy recovery is best-effort and never blocks the simple runtime.
+        onError?.(error);
+        return null;
+      }
+    })();
+    return legacyRecoveryPromise;
   };
 
   const ready = new Promise((resolve, reject) => {
@@ -153,18 +191,24 @@ export async function startSimpleRuntime({
     throw error;
   }
 
+  void ready.then(() => scanLegacyReturn()).catch(() => {});
+
   return {
     session,
     get repository() { return repository; },
     get projection() { return projection; },
     toState(localState) { return projection ? projectionToState(projection, localState) : localState; },
     get lastResult() { return lastResult; },
+    get legacyRecovery() { return legacyRecoveryPlan; },
+    scanLegacyReturn,
     get completeness() { return projection ? getCompleteness(projection) : null; },
     ready,
     async dispose() {
       if (disposed) return;
       disposed = true;
       disposeSubscriptions();
+      globalThis.removeEventListener?.('online', setOnline);
+      globalThis.removeEventListener?.('offline', setOnline);
       session?.dispose();
     },
   };

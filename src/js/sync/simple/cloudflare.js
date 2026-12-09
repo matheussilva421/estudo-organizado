@@ -22,6 +22,24 @@ export function createCloudflareHttpTransport({ baseUrl, token, fetchRef = globa
       });
       return response.json();
     },
+    async listSnapshots(scope, options = {}) {
+      if (typeof scope?.uid !== 'string' || !scope.uid ||
+        typeof scope?.generation !== 'string' || !scope.generation) {
+        throw new TypeError('Cloudflare snapshot discovery requires a UID and generation scope.');
+      }
+      const url = new URL('backups', root);
+      url.searchParams.set('uid', scope.uid);
+      url.searchParams.set('generation', scope.generation);
+      const response = await fetchRef(url, { headers, signal: options.signal });
+      if (!response.ok) throw Object.assign(new Error('Cloudflare snapshot listing failed'), {
+        status: response.status,
+      });
+      const payload = await response.json();
+      if (!Array.isArray(payload?.backups)) {
+        throw new Error('Cloudflare snapshot listing returned an invalid response.');
+      }
+      return payload.backups;
+    },
     async putSnapshot(envelope, options = {}) {
       const response = await fetchRef(new URL('backup', root), {
         method: 'POST', headers, body: JSON.stringify(envelope), signal: options.signal,

@@ -1,6 +1,7 @@
 import {
   collection as sdkCollection, deleteDoc as sdkDeleteDoc, doc as sdkDoc,
   onSnapshot as sdkOnSnapshot, setDoc as sdkSetDoc, updateDoc as sdkUpdateDoc,
+  runTransaction as sdkRunTransaction,
   waitForPendingWrites as sdkWaitForPendingWrites, writeBatch as sdkWriteBatch,
 } from '../../../vendor/firebase-client.bundle.js?v=8.37';
 import { listRecoveryDrafts, reconcileRecoveryDraft, saveRecoveryDraft } from './recovery.js';
@@ -17,6 +18,27 @@ function cleanData(value) {
   return Object.fromEntries(Object.entries(value)
     .filter(([key]) => !PRIVATE_FIELDS.has(key) && !/(?:token|credential|password|secret)/i.test(key))
     .map(([key, item]) => [key, cleanData(item)]));
+}
+
+function stable(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
+  return `{${Object.keys(value).sort().map(key =>
+    `${JSON.stringify(key)}:${stable(value[key])}`).join(',')}}`;
+}
+
+function sameValue(first, second) {
+  return stable(first) === stable(second);
+}
+
+function readPath(value, path) {
+  if (!path) return value;
+  let current = value;
+  for (const key of path.split('.')) {
+    if (!current || typeof current !== 'object' || !Object.hasOwn(current, key)) return undefined;
+    current = current[key];
+  }
+  return current;
 }
 
 function validateScope(scope) {
@@ -70,14 +92,23 @@ function validateCommand(command, scope) {
   const write = validateWrite(command);
   if (write.action === 'create') write.data = cleanData(write.data);
   if (write.action === 'patch') write.changes = cleanData(write.changes);
-  return { ...write, uid: scope.uid, generation: scope.generation };
+  return { ...write, uid: scope.uid, generation: scope.generation,
+    ...(Array.isArray(command.preconditions) ? { preconditions: command.preconditions } : {}) };
 }
 
 function result(status, intentId, extra = {}) { return { status, intentId, ...extra }; }
+function cloneConflict(value) {
+  return value === undefined ? undefined : structuredClone(value);
+}
 function isTimeoutError(error) {
   const detail = `${error?.code || ''} ${error?.name || ''} ${error?.message || ''}`.toLowerCase();
   return detail.includes('timeout') || detail.includes('timed out') ||
     detail.includes('deadline-exceeded');
+}
+function hasMaterialConflict(source) {
+  const conflicts = Array.isArray(source?.conflicts) ? source.conflicts : [];
+  return conflicts.some(conflict => !['offline-baseline', 'projection-incomplete']
+    .includes(conflict?.reason));
 }
 function classify(error) {
   const code = `${error?.code || ''} ${error?.message || ''}`.toLowerCase();
@@ -92,6 +123,7 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
   const activeSubmissions = new Set();
   const sdk = firestore || { collection: sdkCollection, deleteDoc: sdkDeleteDoc, doc: sdkDoc,
     onSnapshot: sdkOnSnapshot, setDoc: sdkSetDoc, updateDoc: sdkUpdateDoc,
+    runTransaction: sdkRunTransaction,
     waitForPendingWrites: sdkWaitForPendingWrites, writeBatch: sdkWriteBatch };
   const refFor = write => sdk.doc(db, 'users', scope.uid, 'v1SimpleNamespaces', scope.generation, write.kind, write.docId);
 
@@ -103,6 +135,58 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
   }
 
   async function perform(command) {
+    const preconditions = Array.isArray(command.preconditions) ? command.preconditions : [];
+    if (preconditions.length) {
+      return sdk.runTransaction(db, async transaction => {
+        const reads = [];
+        for (const precondition of preconditions) {
+          const ref = refFor(precondition);
+          const snapshot = await transaction.get(ref);
+          const current = snapshot.exists() ? cleanData(snapshot.data()) : null;
+          const expected = precondition.expected === undefined ? null : precondition.expected;
+          const paths = Array.isArray(precondition.paths) ? precondition.paths : null;
+          if (expected === null) {
+            if (current !== null) {
+              throw Object.assign(new Error('simple-precondition-conflict'), {
+                code: 'failed-precondition',
+                conflicts: [{ kind: precondition.kind, docId: precondition.docId,
+                  reason: 'delete-vs-existing', local: null, remote: current }],
+              });
+            }
+          } else if (current === null) {
+            throw Object.assign(new Error('simple-precondition-conflict'), {
+              code: 'failed-precondition',
+              conflicts: [{ kind: precondition.kind, docId: precondition.docId,
+                reason: 'delete-vs-stale-edit', local: expected, remote: null }],
+            });
+          } else {
+            for (const path of paths || []) {
+              const expectedValue = readPath(expected, path);
+              const remoteValue = readPath(current, path);
+              if (!sameValue(remoteValue, expectedValue)) {
+                throw Object.assign(new Error('simple-precondition-conflict'), {
+                  code: 'failed-precondition',
+                  conflicts: [{ kind: precondition.kind, docId: precondition.docId,
+                    path, reason: 'same-field-edit', base: expectedValue,
+                    local: expectedValue, remote: remoteValue }],
+                });
+              }
+            }
+            reads.push({ precondition, current });
+          }
+        }
+        const writes = Object.hasOwn(command, 'writes') ? command.writes
+          .filter(write => write.action !== 'patch' || Object.keys(write.changes).length > 0)
+          : [command];
+        for (const write of writes) {
+          const ref = refFor(write);
+          if (write.action === 'create') transaction.set(ref, cleanData(write.data));
+          else if (write.action === 'patch') transaction.update(ref, cleanData(write.changes));
+          else transaction.delete(ref);
+        }
+        return writes.length;
+      });
+    }
     if (Object.hasOwn(command, 'writes')) {
       const writes = command.writes.filter(write =>
         write.action !== 'patch' || Object.keys(write.changes).length > 0);
@@ -183,7 +267,10 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
         return;
       }
       if (writeOutcome.error) {
-        resolvePending(result(classify(writeOutcome.error), command.intentId, { error: writeOutcome.error }));
+        const conflict = Array.isArray(writeOutcome.error?.conflicts)
+          ? writeOutcome.error.conflicts : null;
+        resolvePending(result(conflict ? 'conflict' : classify(writeOutcome.error), command.intentId,
+          { error: writeOutcome.error, ...(conflict ? { conflicts: conflict, recoverable: true } : {}) }));
         return;
       }
       try {
@@ -227,6 +314,53 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
       }
       await recovery.saveRecoveryDraft(command);
       return { status: 'preserved', intentId: command.intentId };
+    },
+    async preserveConflict(command) {
+      await recovery.saveRecoveryDraft(command);
+      return result('conflict', command.intentId, {
+        recoverable: true, conflicts: cloneConflict(command.conflicts),
+      });
+    },
+    async listRecoveryDrafts() {
+      return recovery.listRecoveryDrafts({ uid: scope.uid, generation: scope.generation });
+    },
+    async reapplyRecoveryDrafts() {
+      const drafts = await recovery.listRecoveryDrafts({ uid: scope.uid, generation: scope.generation });
+      const outcomes = [];
+      for (const draft of drafts) {
+        const source = draft?.command;
+        if (source && hasMaterialConflict(source)) continue;
+        if (source && !source.conflicts &&
+          (source.action === 'create' || source.action === 'patch' || source.action === 'delete' ||
+            (Array.isArray(source.writes) && source.writes.length > 0))) {
+          let outcome;
+          try { outcome = await submit(source); }
+          catch (error) { outcome = result('rejected', source.intentId, { error }); }
+          outcomes.push(outcome);
+          continue;
+        }
+        const pendingWrites = source?.recoveryDraft?.pendingWrites;
+        if (!Array.isArray(pendingWrites) || pendingWrites.length === 0) continue;
+        const preconditions = source.recoveryDraft.pendingPreconditions;
+        const intentId = `${source.intentId}_reapply`;
+        const retry = pendingWrites.length === 1
+          ? { uid: scope.uid, generation: scope.generation, intentId, ...pendingWrites[0] }
+          : { uid: scope.uid, generation: scope.generation, intentId, writes: pendingWrites };
+        if (Array.isArray(preconditions) && preconditions.length) retry.preconditions = preconditions;
+        let outcome;
+        try { outcome = await submit(retry); }
+        catch (error) { outcome = result('rejected', intentId, { error }); }
+        if (outcome?.status === 'confirmed') {
+          try {
+            await recovery.reconcileRecoveryDraft(intentId, { uid: scope.uid,
+              status: 'acknowledged', verified: true, source: 'manual-reapply' });
+            await recovery.reconcileRecoveryDraft(source.intentId, { uid: scope.uid,
+              status: 'resolved', userConfirmed: true });
+          } catch { /* keep the draft if local reconciliation fails */ }
+        }
+        outcomes.push(outcome);
+      }
+      return outcomes;
     },
     subscribe,
     async confirmPending() {

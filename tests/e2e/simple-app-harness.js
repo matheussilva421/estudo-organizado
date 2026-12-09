@@ -50,8 +50,13 @@ export async function createSimpleAppHarness({ projectId = 'demo-estudo-v1-simpl
     });
   }
 
-  async function open(browser, { email, password, uid, generationId, readyTimeout = 20_000 }) {
-    const context = await browser.newContext({ bypassCSP: true });
+  async function open(browser, {
+    email, password, uid, generationId, readyTimeout = 20_000, allowServiceWorker = false,
+  }) {
+    const context = await browser.newContext({
+      bypassCSP: true,
+      serviceWorkers: allowServiceWorker ? 'allow' : 'block',
+    });
     const page = await context.newPage();
     await page.addInitScript(({ authHost, firestoreHost, projectId }) => {
       // Keep storage across reloads in the same context: Firebase auth,

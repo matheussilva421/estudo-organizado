@@ -10,6 +10,17 @@ const env = {
   ESTUDO_KV: {
     async get(key) { return values.get(key) ?? null; },
     async put(key, value) { values.set(key, value); },
+    async list({ prefix = '', cursor = '', limit = 1000 } = {}) {
+      const matching = [...values.keys()].filter(key => key.startsWith(prefix)).sort();
+      const start = Number(cursor) || 0;
+      const keys = matching.slice(start, start + limit).map(name => ({ name }));
+      const next = start + keys.length;
+      return {
+        keys,
+        list_complete: next >= matching.length,
+        ...(next < matching.length ? { cursor: String(next) } : {}),
+      };
+    },
   },
 };
 

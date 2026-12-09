@@ -1,4 +1,4 @@
-const APP_VERSION = '10.73';
+const APP_VERSION = '10.74';
 const CACHE_NAME = `estudo-organizado-v${APP_VERSION}`;
 
 const ASSET_PATHS = [
@@ -146,6 +146,7 @@ const ASSET_PATHS = [
   './js/sync/simple/backup.js',
   './js/sync/simple/cloudflare.js',
   './js/sync/simple/domain-commands.js',
+  './js/sync/simple/legacy-recovery.js',
   './js/sync/simple/manual-firestore.js',
   './js/sync/simple/migration.js',
   './js/sync/simple/offline-cache.js',

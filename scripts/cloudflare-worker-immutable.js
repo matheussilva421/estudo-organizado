@@ -60,6 +60,54 @@ function pathFor(id) {
   return `${PREFIX}${id}`;
 }
 
+async function listBackups(env, uid, generation, headers) {
+  if (typeof env.ESTUDO_KV.list !== 'function') {
+    return json({ error: 'KV listing unavailable' }, 503, headers);
+  }
+  const backups = [];
+  const seenCursors = new Set();
+  let cursor;
+  while (true) {
+    const page = await env.ESTUDO_KV.list({
+      prefix: PREFIX,
+      ...(cursor ? { cursor } : {}),
+    });
+    if (!page || !Array.isArray(page.keys)) {
+      return json({ error: 'KV listing failed' }, 503, headers);
+    }
+    for (const entry of page.keys) {
+      if (typeof entry?.name !== 'string' || !entry.name.startsWith(PREFIX)) continue;
+      const raw = await env.ESTUDO_KV.get(entry.name);
+      if (typeof raw !== 'string') continue;
+      let snapshot;
+      try { snapshot = JSON.parse(raw); } catch { continue; }
+      if (snapshot?.scope?.uid !== uid || snapshot?.scope?.generation !== generation ||
+        snapshot.backupId !== entry.name.slice(PREFIX.length) ||
+        typeof snapshot.createdAt !== 'string' || !Number.isFinite(Date.parse(snapshot.createdAt)) ||
+        await validateEnvelope(snapshot)) continue;
+      const scope = { uid, generation };
+      if (typeof snapshot.scope.epoch === 'string' || typeof snapshot.scope.epoch === 'number') {
+        scope.epoch = snapshot.scope.epoch;
+      }
+      backups.push({
+        backupId: snapshot.backupId,
+        contentHash: snapshot.contentHash,
+        createdAt: snapshot.createdAt,
+        scope,
+      });
+    }
+    if (page.list_complete === true) break;
+    if (typeof page.cursor !== 'string' || !page.cursor || seenCursors.has(page.cursor)) {
+      return json({ error: 'KV listing pagination failed' }, 503, headers);
+    }
+    seenCursors.add(page.cursor);
+    cursor = page.cursor;
+  }
+  backups.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) ||
+    a.backupId.localeCompare(b.backupId));
+  return json({ backups }, 200, headers);
+}
+
 export default {
   async fetch(request, env) {
     const cors = corsHeaders(request, env);
@@ -77,6 +125,12 @@ export default {
     }
     const url = new URL(request.url);
     const base = url.pathname.replace(/\/+$/, '') || '/';
+    if (request.method === 'GET' && base === '/backups') {
+      const uid = url.searchParams.get('uid');
+      const generation = url.searchParams.get('generation');
+      if (!uid || !generation) return json({ error: 'UID and generation are required' }, 400, cors.headers);
+      return listBackups(env, uid, generation, cors.headers);
+    }
     if (request.method === 'GET' && base.startsWith('/backup/')) {
       const id = decodeURIComponent(base.slice('/backup/'.length));
       if (!id || id.includes('/')) return json({ error: 'Invalid snapshot id' }, 400, cors.headers);

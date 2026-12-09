@@ -73,6 +73,24 @@ function memoryFirestore({ afterWrite } = {}) {
         async commit() { batchCommits += 1; for (const operation of operations) await operation(); },
       };
     },
+    async runTransaction(_db, callback) {
+      const operations = [];
+      const transaction = {
+        async get(ref) {
+          const value = documents.get(ref.path);
+          return {
+            exists: () => value !== undefined,
+            data: () => value === undefined ? undefined : structuredClone(value),
+          };
+        },
+        set(ref, data) { operations.push(() => sdk.setDoc(ref, data)); return transaction; },
+        update(ref, changes) { operations.push(() => sdk.updateDoc(ref, changes)); return transaction; },
+        delete(ref) { operations.push(() => sdk.deleteDoc(ref)); return transaction; },
+      };
+      const result = await callback(transaction);
+      for (const operation of operations) await operation();
+      return result;
+    },
     onSnapshot(ref, optionsOrNext, nextOrError, maybeError) {
       const next = typeof optionsOrNext === 'function' ? optionsOrNext : nextOrError;
       const onError = typeof optionsOrNext === 'function' ? nextOrError : maybeError;
@@ -577,5 +595,63 @@ describe('simple document repository', () => {
     expect(result).toMatchObject({ status: 'preserved', intentId: 'conflict-1' });
     expect(recovery.saved).toEqual([draft]);
     expect(backend.writes).toEqual([]);
+  });
+
+  it('cas_patch_conflicts_on_changed_field_without_overwrite', async () => {
+    const { backend, instance } = repository();
+    await instance.submit({ intentId: 'create-cas', action: 'create', kind: 'eventos',
+      docId: 'ev-cas', data: { id: 'ev-cas', titulo: 'Base', notas: 'n' } });
+    const path = 'users/user-a/v1SimpleNamespaces/gen-7/eventos/ev-cas';
+    backend.documents.set(path, { ...backend.documents.get(path), titulo: 'Remoto' });
+    const outcome = await instance.submit({ intentId: 'patch-cas', action: 'patch',
+      kind: 'eventos', docId: 'ev-cas', changes: { titulo: 'Novo' },
+      preconditions: [{ kind: 'eventos', docId: 'ev-cas', paths: ['titulo'],
+        expected: { id: 'ev-cas', titulo: 'Base', notas: 'n' } }] });
+    expect(outcome.status).toBe('conflict');
+    expect(backend.documents.get(path).titulo).toBe('Remoto');
+  });
+
+  it('reapplies_a_preserved_offline_draft_after_server_baseline', async () => {
+    const { backend, recovery, instance } = repository();
+    await instance.submit({ intentId: 'create-offline', action: 'create', kind: 'eventos',
+      docId: 'ev-off', data: { id: 'ev-off', titulo: 'Base', notas: 'n' } });
+    await instance.saveRecoveryDraft({
+      uid: 'user-a', generation: 'gen-7', intentId: 'offline-intent', action: 'save-event',
+      conflicts: [{ reason: 'offline-baseline' }], writes: [],
+      recoveryDraft: {
+        pendingWrites: [{ action: 'patch', kind: 'eventos', docId: 'ev-off',
+          changes: { titulo: 'Reaplicado' } }],
+        pendingPreconditions: [{ kind: 'eventos', docId: 'ev-off', paths: ['titulo'],
+          expected: { id: 'ev-off', titulo: 'Base', notas: 'n' } }],
+      },
+    });
+    const outcomes = await instance.reapplyRecoveryDrafts();
+    expect(outcomes[0]).toMatchObject({ status: 'confirmed' });
+    expect(backend.documents.get(
+      'users/user-a/v1SimpleNamespaces/gen-7/eventos/ev-off').titulo).toBe('Reaplicado');
+    expect(recovery.saved.length).toBeGreaterThan(1);
+  });
+
+  it('does_not_reapply_a_material_conflict_or_overwrite_remote', async () => {
+    const { backend, recovery, instance } = repository();
+    await instance.submit({ intentId: 'create-conflict', action: 'create', kind: 'eventos',
+      docId: 'ev-conflict', data: { id: 'ev-conflict', titulo: 'Remoto' } });
+    await instance.saveRecoveryDraft({
+      uid: 'user-a', generation: 'gen-7', intentId: 'legacy-conflict', action: 'legacy-return',
+      conflicts: [{ kind: 'eventos', docId: 'ev-conflict', path: 'titulo',
+        reason: 'same-field-edit', base: 'Base', local: 'Local', remote: 'Remoto' }],
+      writes: [],
+      recoveryDraft: {
+        pendingWrites: [{ action: 'patch', kind: 'eventos', docId: 'ev-conflict',
+          changes: { titulo: 'Local' } }],
+        pendingPreconditions: [{ kind: 'eventos', docId: 'ev-conflict', paths: ['titulo'],
+          expected: { id: 'ev-conflict', titulo: 'Base' } }],
+      },
+    });
+    const outcomes = await instance.reapplyRecoveryDrafts();
+    expect(outcomes).toEqual([]);
+    expect(backend.documents.get(
+      'users/user-a/v1SimpleNamespaces/gen-7/eventos/ev-conflict').titulo).toBe('Remoto');
+    expect(recovery.saved.some(draft => draft.intentId === 'legacy-conflict')).toBe(true);
   });
 });

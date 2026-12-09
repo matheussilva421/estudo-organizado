@@ -137,6 +137,12 @@ test('A08/A09: records a timed session through the simple UI and reconciles offl
   await primary.context.setOffline(false);
   await expect.poll(() => primary.page.evaluate(() => navigator.onLine)).toBe(true);
 
+  // Policy D: offline baseline edits are preserved as drafts; the explicit
+  // manual Firestore button is the user-approved reapplication point.
+  await primary.page.evaluate(() => window.EstudoApp.navigate('config'));
+  await primary.page.locator('[data-testid="simple-firestore-sync-now"]').click();
+  await primary.page.evaluate(() => window.EstudoApp.navigate('med'));
+
   await primary.page.locator(
     `#main-content [data-action="mark-studied"][data-event-id="${SESSION_ID}"]`,
   ).click();

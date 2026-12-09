@@ -12,7 +12,7 @@ import { invokeActionHandler, registerAction, setupActionDispatcher } from '../.
 const scope = { uid: 'simple-user', generation: 'simple-generation' };
 
 function projectionFor(state) {
-  return { data: normalizeStateRecords(state), completeness: { complete: true } };
+  return { data: normalizeStateRecords(state), completeness: { complete: true, source: 'server' } };
 }
 
 function build(beforeState, afterState, { action = 'save-edital', projection = projectionFor(beforeState), origin = 'user', intentId } = {}) {
@@ -142,6 +142,47 @@ describe('simple domain commands', () => {
 
     expect(command).toBeNull();
     expect(normalizeStateRecords(after).eventos).not.toHaveProperty('derived-1');
+  });
+
+  it('offline_baseline_patch_becomes_recoverable_draft', () => {
+    const before = createBaseState({ eventos: [createEvento({ id: 'ev-offline', titulo: 'Original' })] });
+    const after = structuredClone(before);
+    after.eventos[0].titulo = 'Editado offline';
+    const offline = projectionFor(before);
+    offline.completeness = { complete: true, source: 'offline-baseline' };
+    const command = build(before, after, { projection: offline });
+    expect(command.conflicts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ reason: 'offline-baseline' }),
+    ]));
+    expect(command.recoveryDraft.pendingWrites).toHaveLength(1);
+    expect(command.recoveryDraft.pendingPreconditions[0]).toMatchObject({
+      kind: 'eventos', docId: 'ev-offline', paths: ['titulo'],
+    });
+  });
+
+  it('server_baseline_patch_carries_field_precondition', () => {
+    const before = createBaseState({ eventos: [createEvento({ id: 'ev-cas', titulo: 'Original' })] });
+    const after = structuredClone(before);
+    after.eventos[0].titulo = 'Editado online';
+    const command = build(before, after);
+    expect(command.preconditions).toEqual([expect.objectContaining({
+      kind: 'eventos', docId: 'ev-cas', paths: ['titulo'],
+    })]);
+  });
+
+  it('offline_create_and_preference_remain_allowed', () => {
+    const before = createBaseState({ eventos: [] });
+    const afterCreate = structuredClone(before);
+    afterCreate.eventos.push(createEvento({ id: 'ev-new-offline', titulo: 'Novo offline' }));
+    const offline = projectionFor(before);
+    offline.completeness = { complete: true, source: 'offline-baseline' };
+    expect(build(before, afterCreate, { projection: offline, action: 'save-event' }))
+      .toMatchObject({ action: 'create', kind: 'eventos', docId: 'ev-new-offline' });
+
+    const afterPreference = structuredClone(before);
+    afterPreference.config.visualizacao = 'semana';
+    expect(build(before, afterPreference, { projection: offline, action: 'update-config' }))
+      .toMatchObject({ action: 'patch', kind: 'meta', docId: 'config' });
   });
 
   it('cascade_preserves_unrelated_history', () => {

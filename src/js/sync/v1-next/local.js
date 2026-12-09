@@ -964,6 +964,64 @@ export async function readLocalGeneration(uid, generationId, { includePlanningCo
     ...(includePlanningCommit ? { planningCommit } : {}) };
 }
 
+/** Read-only legacy scopes that may still hold unsent work after a cutover. */
+export async function listLegacyRecoveryScopes(uid) {
+  if (typeof uid !== 'string' || !TOKEN.test(uid)) failClosed('UID');
+  const rows = await runTransaction([V1_LOCAL_STATE_STORE], 'readonly', (transaction, control) => {
+    const request = transaction.objectStore(V1_LOCAL_STATE_STORE).getAll();
+    request.onsuccess = () => control.setResult(request.result || []);
+    request.onerror = () => control.abort(request.error);
+  });
+  return rows.filter((row) => {
+    if (!row || row.uid !== uid || typeof row.generationId !== 'string' ||
+      !row.generationId || !row.state || typeof row.state !== 'object') return false;
+    try { return row.key === scopeKey(uid, row.generationId); } catch { return false; }
+  }).sort((left, right) => String(right.updatedAt || '').localeCompare(String(left.updatedAt || '')))
+    .map(({ state: _state, ...metadata }) => clone(metadata));
+}
+
+/** Read the durable legacy state, outbox and conflicts without mutating them. */
+export async function readLegacyRecoveryData(uid, generationId) {
+  validateScope(uid, generationId);
+  const stateKey = scopeKey(uid, generationId);
+  const result = await runTransaction(
+    [V1_LOCAL_STATE_STORE, V1_SYNC_OUTBOX_STORE, V1_SYNC_CONFLICT_STORE],
+    'readonly',
+    (transaction, control) => {
+      const reads = { state: null, operations: [], conflicts: [] };
+      let remaining = 3;
+      const finish = () => {
+        remaining -= 1;
+        if (remaining === 0) control.setResult(reads);
+      };
+      const stateRequest = transaction.objectStore(V1_LOCAL_STATE_STORE).get(stateKey);
+      stateRequest.onsuccess = () => { reads.state = stateRequest.result || null; finish(); };
+      stateRequest.onerror = () => control.abort(stateRequest.error);
+      const operationsRequest = transaction.objectStore(V1_SYNC_OUTBOX_STORE).getAll();
+      operationsRequest.onsuccess = () => { reads.operations = operationsRequest.result || []; finish(); };
+      operationsRequest.onerror = () => control.abort(operationsRequest.error);
+      const conflictsRequest = transaction.objectStore(V1_SYNC_CONFLICT_STORE).getAll();
+      conflictsRequest.onsuccess = () => { reads.conflicts = conflictsRequest.result || []; finish(); };
+      conflictsRequest.onerror = () => control.abort(conflictsRequest.error);
+    },
+  );
+  const record = result.state;
+  if (!record) return null;
+  if (record.key !== stateKey || record.uid !== uid ||
+    record.generationId !== generationId || !record.state ||
+    typeof record.state !== 'object') failClosed('state record');
+  return {
+    generationId,
+    state: clone(record.state),
+    verified: record.verified === true,
+    updatedAt: record.updatedAt || null,
+    operations: result.operations.filter((row) => row?.uid === uid &&
+      row.generationId === generationId).map(clone),
+    conflicts: result.conflicts.filter((row) => row?.uid === uid &&
+      row.generationId === generationId).map(clone),
+  };
+}
+
 export async function readV1GenerationPointer(uid) {
   pointerKey(uid);
   const key = pointerKey(uid);

@@ -192,7 +192,8 @@ function projectionIsComplete(projection) {
   }
 }
 
-function makeConflictCommand({ scope, action, intentId, beforeRecords, afterRecords, conflicts }) {
+function makeConflictCommand({ scope, action, intentId, beforeRecords, afterRecords, conflicts,
+  pendingWrites = [], pendingPreconditions = [] }) {
   const changes = [];
   for (const kind of KINDS) {
     for (const docId of new Set([...Object.keys(beforeRecords[kind]), ...Object.keys(afterRecords[kind])])) {
@@ -220,8 +221,39 @@ function makeConflictCommand({ scope, action, intentId, beforeRecords, afterReco
       action,
       changes,
       conflicts: clone(conflicts),
+      pendingWrites: clone(pendingWrites),
+      pendingPreconditions: clone(pendingPreconditions),
     },
   };
+}
+
+function preconditionsFor(writes, beforeRecords, { ignoreTempo = false } = {}) {
+  return writes.filter(write => write.action === 'patch' || write.action === 'delete').map(write => ({
+    kind: write.kind,
+    docId: write.docId,
+    expected: clone(beforeRecords[write.kind]?.[write.docId]),
+    paths: write.action === 'patch'
+      ? Object.keys(write.changes || {}).filter(path => !ignoreTempo || path !== 'tempoAcumulado').sort()
+      : null,
+  }));
+}
+
+function localWritesForDiff(beforeRecords, afterRecords) {
+  const writes = [];
+  for (const kind of KINDS) {
+    const beforeKind = beforeRecords[kind] || {};
+    const afterKind = afterRecords[kind] || {};
+    const ids = [...new Set([...Object.keys(beforeKind), ...Object.keys(afterKind)])].sort();
+    for (const docId of ids) {
+      const before = beforeKind[docId];
+      const after = afterKind[docId];
+      if (recordsEqual(before, after)) continue;
+      if (after === undefined) writes.push({ action: 'delete', kind, docId });
+      else if (before === undefined) writes.push({ action: 'create', kind, docId, data: clone(after) });
+      else writes.push({ action: 'patch', kind, docId, changes: flattenChanges(before, after) });
+    }
+  }
+  return writes;
 }
 
 /** Build explicit CRUD commands only for a user intent; projections/listeners never write. */
@@ -238,10 +270,18 @@ export function buildCommand({ scope: inputScope, intentId: suppliedIntentId, ac
 
   const scope = { uid: inputScope.uid, generation };
   const stableIntentId = intentIdFor(scope, action, beforeRecords, afterRecords);
+  if (['toggle-timer', 'set-crono-livre-disc', 'set-crono-livre-ass',
+    'set-crono-livre-goal', 'toggle-timer-mode', 'discard-timer'].includes(action)) {
+    return { uid: scope.uid, generation, intentId: stableIntentId, action,
+      localOnly: true, writes: [] };
+  }
   if (!projectionIsComplete(projection)) {
+    const pendingWrites = localWritesForDiff(beforeRecords, afterRecords);
     return makeConflictCommand({
       scope, action, intentId: stableIntentId, beforeRecords, afterRecords,
       conflicts: [{ reason: 'projection-incomplete' }],
+      pendingWrites,
+      pendingPreconditions: preconditionsFor(pendingWrites, beforeRecords),
     });
   }
 
@@ -308,20 +348,51 @@ export function buildCommand({ scope: inputScope, intentId: suppliedIntentId, ac
     return makeConflictCommand({ scope, action, intentId: stableIntentId, beforeRecords, afterRecords, conflicts });
   }
   if (!writes.length) return null;
-  if (writes.length === 1) return { uid: scope.uid, generation, intentId: stableIntentId, ...writes[0] };
-  return { uid: scope.uid, generation, intentId: stableIntentId, writes };
+  const isSessionSave = action === 'save-registro-sessao';
+  if (isSessionSave) {
+    for (const write of writes) {
+      if (write.kind !== 'eventos' || write.action !== 'patch') continue;
+      const afterEvent = afterRecords.eventos?.[write.docId];
+      const remoteEvent = remote.eventos?.[write.docId];
+      if (afterEvent && remoteEvent &&
+        Number(afterEvent.tempoAcumulado) !== Number(remoteEvent.tempoAcumulado)) {
+        write.changes.tempoAcumulado = Number(afterEvent.tempoAcumulado) || 0;
+      }
+    }
+  }
+  let source = projection?.completeness?.source || 'unknown';
+  if (source === 'unknown') {
+    try { source = getCompleteness(projection).source || 'unknown'; } catch { /* incomplete */ }
+  }
+  const preconditions = preconditionsFor(writes, beforeRecords, { ignoreTempo: isSessionSave });
+  const createOnly = writes.every(write => write.action === 'create');
+  const preferenceOnly = writes.every(write => write.kind === 'meta' &&
+    ['config', 'cronoLivre', 'bancaRelevance'].includes(write.docId));
+  if (source !== 'server' && !createOnly && !preferenceOnly) {
+    return makeConflictCommand({
+      scope, action, intentId: stableIntentId, beforeRecords, afterRecords,
+      conflicts: [{ reason: 'offline-baseline' }],
+      pendingWrites: writes, pendingPreconditions: preconditions,
+    });
+  }
+  const command = writes.length === 1
+    ? { uid: scope.uid, generation, intentId: stableIntentId, ...writes[0] }
+    : { uid: scope.uid, generation, intentId: stableIntentId, writes };
+  if (preconditions.length && source === 'server') command.preconditions = preconditions;
+  return command;
 }
 
 /** Submit exactly the writes built from one explicit user action. */
 export async function executeCommand(command, repository) {
   if (!command) return { status: 'confirmed', noOp: true };
+  if (command.localOnly === true) return { status: 'confirmed', localOnly: true, noOp: true };
   if (command.conflicts?.length) {
     try {
       if (typeof repository?.preserveConflict === 'function') {
         return await repository.preserveConflict(command);
       }
       if (typeof repository?.saveRecoveryDraft === 'function') {
-        await repository.saveRecoveryDraft(command.recoveryDraft);
+        await repository.saveRecoveryDraft(command);
       }
     } catch (error) {
       return { status: 'rejected', intentId: command.intentId, localRecoveryFailed: true, error };

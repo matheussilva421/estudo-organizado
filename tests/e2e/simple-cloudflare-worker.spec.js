@@ -1,17 +1,16 @@
 import { expect, test } from '@playwright/test';
 
-test('immutable local Worker verifies, deduplicates, isolates devices and preserves conflicts', async ({ browser }) => {
+test('immutable local Worker discovers and previews a scoped restore without a local backup ID', async ({ browser }) => {
   test.setTimeout(60_000);
   const context = await browser.newContext({ bypassCSP: true });
   const page = await context.newPage();
   await page.goto('/');
   const result = await page.evaluate(async () => {
-    const [{ createCloudflareHttpTransport, syncCloudflareNow }, projectionApi, domain, backup] =
+    const [{ createCloudflareHttpTransport, syncCloudflareNow }, projectionApi, domain] =
       await Promise.all([
         import('/js/sync/simple/cloudflare.js'),
         import('/js/sync/simple/projection.js'),
         import('/js/sync/simple/domain-commands.js'),
-        import('/js/sync/simple/backup.js'),
       ]);
     const { sha256Utf8 } = await import('/js/sync/v1-next/sha256.js');
     const kinds = ['editais', 'disciplinas', 'eventos', 'habitos',
@@ -89,9 +88,6 @@ test('immutable local Worker verifies, deduplicates, isolates devices and preser
     const conflictResponse = await transport.putSnapshot(conflictEnvelope);
     const preserved = await transport.getSnapshot(first.backupId);
 
-    const current = { eventos: [], editais: [] };
-    const preview = backup.previewRestore(first.backupId ? remote : remote, current);
-
     const timeout = await syncCloudflareNow({
       ...firstInput,
       transport: createCloudflareHttpTransport({
@@ -107,6 +103,8 @@ test('immutable local Worker verifies, deduplicates, isolates devices and preser
     return {
       first: first.state,
       second: second.state,
+      firstId: first.backupId,
+      secondId: second.backupId,
       concurrentStates: concurrent.map(item => item.state),
       putCalls,
       secondDevice: secondDevice.state,
@@ -116,15 +114,57 @@ test('immutable local Worker verifies, deduplicates, isolates devices and preser
       limited: limited.state,
       conflictStatus: conflictResponse.status,
       preservedHash: preserved.contentHash === remote.contentHash,
-      previewChanges: preview.changes?.collections?.eventos?.added,
-      currentUntouched: current.eventos.length === 0 && current.editais.length === 0,
+      firstId: first.backupId,
+      firstScope: firstInput.scope,
       timeout: timeout.state,
     };
   });
 
+  const freshContext = await browser.newContext({ bypassCSP: true });
+  const freshPage = await freshContext.newPage();
+  await freshPage.goto('/');
+  const discovery = await freshPage.evaluate(async scope => {
+    const { createCloudflareHttpTransport } = await import('/js/sync/simple/cloudflare.js');
+    const { validateBackupEnvelope, previewRestore } = await import('/js/sync/simple/backup.js');
+    const transport = createCloudflareHttpTransport({
+      baseUrl: 'http://127.0.0.1:8787', token: 'synthetic-backup-token',
+    });
+    const backups = await transport.listSnapshots(scope);
+    const [metadata] = backups;
+    const snapshot = metadata ? await transport.getSnapshot(metadata.backupId) : null;
+    const validation = snapshot
+      ? validateBackupEnvelope(snapshot, { expectedScope: scope })
+      : { ok: false };
+    const preview = snapshot ? previewRestore(snapshot, { eventos: [], editais: [] }) : null;
+    return {
+      count: backups.length,
+      backupId: metadata?.backupId,
+      backupIds: backups.map(item => item.backupId),
+      metadataOnly: metadata ? Object.keys(metadata).sort() : [],
+      scopeMatches: metadata?.scope?.uid === scope.uid && metadata?.scope?.generation === scope.generation,
+      integrity: validation.ok,
+      restoredId: snapshot?.backupId,
+      previewChanges: preview?.changes?.collections?.eventos?.added,
+    };
+  }, result.firstScope);
+  await freshContext.close();
+  delete result.firstScope;
+  result.discovery = discovery;
+
+  expect(result.discovery.restoredId).toBe(result.discovery.backupId);
+  expect(result.discovery.backupId, JSON.stringify({
+    firstId: result.firstId,
+    secondId: result.secondId,
+    firstScope: result.firstScope,
+    discovery,
+  })).toEqual(expect.any(String));
+  expect(result.discovery.backupIds).toEqual(expect.arrayContaining([result.firstId, result.secondId]));
+
   expect(result).toEqual({
     first: 'verified',
     second: 'verified',
+    firstId: expect.any(String),
+    secondId: expect.any(String),
     concurrentStates: ['verified', 'verified'],
     putCalls: 1,
     secondDevice: 'verified',
@@ -134,8 +174,17 @@ test('immutable local Worker verifies, deduplicates, isolates devices and preser
     limited: 'blocked',
     conflictStatus: 400,
     preservedHash: true,
-    previewChanges: 1,
-    currentUntouched: true,
+    firstId: expect.any(String),
+    discovery: {
+      count: 2,
+      backupId: expect.any(String),
+      backupIds: expect.arrayContaining([result.firstId, result.secondId]),
+      metadataOnly: ['backupId', 'contentHash', 'createdAt', 'scope'],
+      scopeMatches: true,
+      integrity: true,
+      restoredId: expect.any(String),
+      previewChanges: 1,
+    },
     timeout: 'error',
   });
   await context.close();

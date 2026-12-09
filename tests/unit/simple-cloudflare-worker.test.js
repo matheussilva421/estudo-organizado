@@ -5,8 +5,21 @@ function kv() {
   const values = new Map();
   return {
     values,
+    listCalls: 0,
     async get(key) { return values.get(key) ?? null; },
     async put(key, value) { values.set(key, value); },
+    async list({ prefix = '', cursor = '', limit = 1000 } = {}) {
+      const matching = [...values.keys()].filter(key => key.startsWith(prefix)).sort();
+      const start = Number(cursor) || 0;
+      this.listCalls += 1;
+      const keys = matching.slice(start, start + Math.min(limit, 2)).map(name => ({ name }));
+      const next = start + keys.length;
+      return {
+        keys,
+        list_complete: next >= matching.length,
+        ...(next < matching.length ? { cursor: String(next) } : {}),
+      };
+    },
   };
 }
 
@@ -15,6 +28,7 @@ async function envelope(overrides = {}) {
     format: 'estudo-organizado.backup',
     envelopeVersion: 1,
     scope: { uid: 'uid-a', generation: 'gen-a' },
+    createdAt: '2026-12-09T12:00:00.000Z',
     completeness: { complete: true },
     content: { eventos: [] },
     ...overrides,
@@ -76,6 +90,51 @@ describe('immutable Cloudflare backup worker candidate', () => {
     }), env);
     const found = await worker.fetch(new Request(`http://local/backup/${body.backupId}`, { headers }), env);
     expect(await found.json()).toMatchObject({ backupId: body.backupId });
+  });
+
+  it('lists only valid snapshot metadata for the exact uid and generation', async () => {
+    const store = kv();
+    const env = { AUTH_TOKEN: 'token', ESTUDO_KV: store };
+    const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer token' };
+    const owned = await envelope({ scope: { uid: 'uid-a', generation: 'gen-a', epoch: 2 } });
+    const otherGeneration = await envelope({ scope: { uid: 'uid-a', generation: 'gen-b', epoch: 3 } });
+    const otherUid = await envelope({ scope: { uid: 'uid-b', generation: 'gen-a', epoch: 4 } });
+    for (const snapshot of [owned, otherGeneration, otherUid]) {
+      await worker.fetch(new Request('http://local/backup', {
+        method: 'POST', body: JSON.stringify(snapshot), headers,
+      }), env);
+    }
+    const corrupt = await envelope({ scope: { uid: 'uid-a', generation: 'gen-a', epoch: 5 } });
+    corrupt.contentHash = '0'.repeat(64);
+    store.values.set(`immutable-snapshot-v1:${corrupt.backupId}`, JSON.stringify(corrupt));
+
+    const listed = await worker.fetch(new Request(
+      'http://local/backups?uid=uid-a&generation=gen-a', { headers },
+    ), env);
+
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toEqual({ backups: [{
+      backupId: owned.backupId,
+      contentHash: owned.contentHash,
+      createdAt: owned.createdAt,
+      scope: owned.scope,
+    }] });
+    expect(store.listCalls).toBeGreaterThan(1);
+  });
+
+  it('requires an authenticated, complete scope and KV list support', async () => {
+    const headers = { Authorization: 'Bearer token' };
+    const env = { AUTH_TOKEN: 'token', ESTUDO_KV: kv() };
+    const missingScope = await worker.fetch(new Request('http://local/backups?uid=uid-a', { headers }), env);
+    expect(missingScope.status).toBe(400);
+    const unauthorized = await worker.fetch(new Request(
+      'http://local/backups?uid=uid-a&generation=gen-a',
+    ), env);
+    expect(unauthorized.status).toBe(401);
+    const noList = await worker.fetch(new Request(
+      'http://local/backups?uid=uid-a&generation=gen-a', { headers },
+    ), { AUTH_TOKEN: 'token', ESTUDO_KV: { get: async () => null, put: async () => {} } });
+    expect(noList.status).toBe(503);
   });
 
   it('fails closed when the Worker auth secret is absent', async () => {

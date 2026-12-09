@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 const enabled = process.env.SIMPLE_PWA_E2E === '1';
+test.use({ serviceWorkers: 'allow' });
 test.skip(!enabled, 'PWA real exige Chromium e SIMPLE_PWA_E2E=1');
 
 test('cold shell, warm load and offline navigation stay on the same release', async ({ context, page }) => {
