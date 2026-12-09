@@ -1,4 +1,6 @@
-# Dossiê G4 — Estudo Organizado V1: Simplificação da Sincronização
+# [SUPERSEDIDO] Dossiê G4 — Estudo Organizado V1: Simplificação da Sincronização
+
+> Documento histórico do estado bloqueado em 08/12/2026. Use `2026-12-09-v1-sync-g4-cutover-dossier.md` para a evidência vigente.
 
 **Data:** 08/12/2026
 

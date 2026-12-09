@@ -82,6 +82,8 @@ G1 de dados/dispositivos externos segue BLOCKED conforme T00; não bloqueia o gu
 
 ## Fechamento T14 — matriz de aceite A01–A20
 
+> A seção abaixo é histórica do estado de 08/12/2026. A matriz vigente é a de 09/12/2026, ao final deste arquivo.
+
 O fechamento abaixo não promove testes unitários a homologação de jornada. O aceite A01–A19 permanece `NOT_RUN` porque não houve Chromium, Emulator, perfil persistente, dois clientes reais nem medição de consumo. A20 permanece `BLOCKED / NOT_RUN` por falta do inventário acadêmico/dispositivo e porque qualquer ação em produção exige G4. A coluna de evidência local registra apenas o que foi executado neste worktree.
 
 | ID | Estado de aceite em T14 | Evidência local disponível | Motivo da não homologação |
@@ -108,3 +110,40 @@ O fechamento abaixo não promove testes unitários a homologação de jornada. O
 | A20 | BLOCKED / NOT_RUN | Produção confirmada em 10.21; candidato local 10.68 | G1 acadêmico/dispositivo indisponível e G4 não concedido |
 
 Consequência: G3 não está fechado e nenhum corte pode ser apresentado como seguro. A matriz não autoriza T15 e não substitui homologação real.
+
+## Fechamento G3 — 09/12/2026
+
+O candidato `0692c61c9826cd123d546b46b8ecc2713836f4e7`, versão 10.70, foi revisado com Emulator real, Chrome real e a matriz E2E completa. A revisão independente registrou `APPROVED_FOR_BLOCKED_G4`: G3 recebeu aprovação técnica local para fins de evidência, mas a migração continua bloqueada por G1 e pela ausência de autorização específica.
+
+| ID | Estado atual | Evidência / motivo |
+|---|---|---|
+| A01 | PASS no harness V1 | `v1-next-first-access.spec.js` e E2E final; não ativa o runtime simple real |
+| A02 | PASS no harness V1 | offline/reload, cache e recuperação na matriz E2E final |
+| A03 | NOT_RUN no caminho simple | `simple-domain.spec.js` ainda é harness skip; unitários de comandos PASS |
+| A04 | PASS sintético | Reta Final A→delete→B em dois clientes isolados |
+| A05 | NOT_RUN no caminho simple | Calendário/Ciclo legados cobertos, sem paridade simple completa |
+| A06 | NOT_RUN no caminho simple | Timer/PWA smoke passa; sessão simple integrada não homologada |
+| A07 | NOT_RUN no caminho simple | CRUD/importação legados PASS; caminho simple sem controlador de UI |
+| A08 | NOT_RUN no caminho simple | Revisões/hábitos/banca legados PASS; paridade simple não executada |
+| A09 | NOT_RUN no caminho simple | Dashboard/views PASS no E2E legado; runtime simple não homologado |
+| A10 | PASS sintético | `simple-multidevice.spec.js` em contextos isolados |
+| A11 | PARTIAL | unitários de conflito/tombstone; cliente antigo real não executado |
+| A12 | PASS no Emulator | Rules/UID/geração/fence; quota ambígua real e billing não medidas |
+| A13 | PARTIAL | adapter/ACK manual PASS; botão simple não ativado em produção |
+| A14 | PASS sintético | transporte imutável fake; Worker/KV real inseguro e não acessado |
+| A15 | PARTIAL | JSON/restore/Drive legados; backup acadêmico real indisponível |
+| A16 | PARTIAL | conversão/rollback sintéticos PASS; migração real bloqueada por G1 |
+| A17 | PASS no PWA/E2E | PWA 2/2, cache e estabilidade exercitados; profiling amplo pendente |
+| A18 | NOT_RUN | benchmark formal de 10 minutos e quotas reais |
+| A19 | PASS no Emulator | 55/55 testes, incluindo adversariais de Rules/UID/segredo |
+| A20 | BLOCKED / NOT_RUN | sem dados/dispositivos reais e sem G4 |
+
+### Evidência de regressão
+
+- `npm test`: 208 arquivos, 3.466 testes PASS.
+- `npm run test:rules` com Firestore/Auth Emulator: 55/55 PASS.
+- `npm run test:e2e:release`: 220 PASS, 6 skips deliberados, 0 falhas.
+- PWA dedicada: 2/2 PASS.
+- ESLint: 0 erros, 3.129 warnings não impeditivos.
+
+Os skips são `simple-backup`, `simple-domain`, `simple-quota-manual`, `simple-ui` e dois casos PWA; os PWA foram executados separadamente e passaram. A03/A05–A09 continuam exigindo o harness de produto previsto para T15. Nenhum skip foi convertido em PASS.
