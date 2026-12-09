@@ -384,6 +384,9 @@ export function projectionToState(projection, localState = {}) {
         if (Object.hasOwn(root, 'planejamentoArquivado')) next.planejamentoArquivado = null;
         else delete next.planejamentoArquivado;
       }
+    } else {
+      next.revisoes = [];
+      next.arquivo = [];
     }
   }
 

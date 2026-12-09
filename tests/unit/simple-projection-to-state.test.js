@@ -119,11 +119,15 @@ describe('projectionToState', () => {
       cronoLivre: { _timerStart: 123, tempoAcumulado: 90 },
       bancaRelevance: { hotTopics: [{ id: 'old' }] },
       syncTombstones: [{ id: 'old' }],
+      revisoes: [{ id: 'old-revision' }],
+      arquivo: [{ id: 'old-archive' }],
     });
     expect(adapted.planejamento).toBeNull();
     expect(adapted.ciclo).toBeNull();
     expect(adapted.cronoLivre).toEqual({ _timerStart: null, tempoAcumulado: 0 });
     expect(adapted.bancaRelevance).toEqual({ hotTopics: [], userMappings: {}, lessonMappings: {} });
     expect(adapted.syncTombstones).toEqual([]);
+    expect(adapted.revisoes).toEqual([]);
+    expect(adapted.arquivo).toEqual([]);
   });
 });

@@ -611,6 +611,21 @@ describe('simple document repository', () => {
     expect(backend.documents.get(path).titulo).toBe('Remoto');
   });
 
+  it('cas_delete_conflicts_when_the_document_changed', async () => {
+    const { backend, instance } = repository();
+    await instance.submit({ intentId: 'create-delete', action: 'create', kind: 'eventos',
+      docId: 'ev-delete', data: { id: 'ev-delete', titulo: 'Base', notas: 'n' } });
+    const path = 'users/user-a/v1SimpleNamespaces/gen-7/eventos/ev-delete';
+    backend.documents.set(path, { ...backend.documents.get(path), titulo: 'Editado por B' });
+    const outcome = await instance.submit({ intentId: 'delete-cas', action: 'delete',
+      kind: 'eventos', docId: 'ev-delete',
+      preconditions: [{ kind: 'eventos', docId: 'ev-delete', paths: null,
+        expected: { id: 'ev-delete', titulo: 'Base', notas: 'n' } }] });
+    expect(outcome.status).toBe('conflict');
+    expect(outcome.conflicts[0]).toMatchObject({ reason: 'delete-vs-stale-edit' });
+    expect(backend.documents.get(path).titulo).toBe('Editado por B');
+  });
+
   it('reapplies_a_preserved_offline_draft_after_server_baseline', async () => {
     const { backend, recovery, instance } = repository();
     await instance.submit({ intentId: 'create-offline', action: 'create', kind: 'eventos',

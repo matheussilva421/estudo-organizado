@@ -160,6 +160,14 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
                 reason: 'delete-vs-stale-edit', local: expected, remote: null }],
             });
           } else {
+            if (paths === null && !sameValue(current, expected)) {
+              throw Object.assign(new Error('simple-precondition-conflict'), {
+                code: 'failed-precondition',
+                conflicts: [{ kind: precondition.kind, docId: precondition.docId,
+                  reason: 'delete-vs-stale-edit', base: cloneConflict(expected),
+                  local: null, remote: current }],
+              });
+            }
             for (const path of paths || []) {
               const expectedValue = readPath(expected, path);
               const remoteValue = readPath(current, path);
