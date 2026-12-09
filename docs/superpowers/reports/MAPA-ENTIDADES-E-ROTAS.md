@@ -179,7 +179,7 @@ Evidência final: `npm test` 3.481 PASS; `npm run test:rules` 56 PASS; E2E relea
 
 ## Fechamento final pré-G4 — 09/12/2026
 
-Candidato `7a2f3552066e7607a644ec2aa3d76fcda05fb407`, versão `10.77`. Política D, retorno tardio de cliente 10.21 e descoberta Cloudflare foram fechados no worktree. O fence continua local; nenhuma Rule, Worker ou migração foi publicada. G1 permanece **PARTIAL** (backup local e consoles confirmados; export remoto integral e dispositivos físicos NOT_RUN).
+Candidato `9e446b7274839777f1d2fd4dbfc98b0fcaa9d2bf`, versão `10.78`. Política D, retorno tardio de cliente 10.21 e descoberta Cloudflare foram fechados no worktree. O fence continua local; nenhuma Rule, Worker ou migração foi publicada. G1 permanece **PARTIAL** (backup local e consoles confirmados; export remoto integral e dispositivos físicos NOT_RUN).
 
 | ID | Estado | Evidência / limite |
 |---|---|---|
@@ -204,6 +204,4 @@ Candidato `7a2f3552066e7607a644ec2aa3d76fcda05fb407`, versão `10.77`. Política
 | A19 | PASS Emulator | Rules/fence/UID/segredo 56/56; Rules remotas não aplicadas |
 | A20 | BLOCKED/NOT_RUN | sem G4, deploy, dispositivo físico ou produção |
 
-Evidência final: `npm test` 212 arquivos/3.502 testes PASS; `npm run test:rules` 56/56 PASS; E2E release 241 PASS/3 skips/0 falhas; PWA 2/2; emulação 1/1; benchmark 128/256 e idle de 10 min em `.goal-work/evidence/`. Nenhum skip foi promovido a PASS.
-
-
+Evidência final: `npm test` 212 arquivos/3.503 testes PASS; `npm run test:rules` 56/56 PASS; E2E release 242 PASS/3 skips/0 falhas; PWA 2/2; emulação 1/1; benchmark 128/256 e idle de 10 min em `.goal-work/evidence/`. Nenhum skip foi promovido a PASS.

@@ -1,9 +1,9 @@
 # Estudo Organizado V1 — fechamento final pré-G4
 
-**Data:** 09/12/2026  
-**Candidato:** `7a2f3552066e7607a644ec2aa3d76fcda05fb407` — versão `10.77`  
-**Produção:** `0b50d74bc1bb3eade28019d3d78d8cc447f7de7a` — 10.21  
-**Classificação:** `V1_PRE_G4_READY_WITH_EXPLICIT_RESIDUAL_RISKS`  
+**Data:** 09/12/2026
+**Candidato:** `9e446b7274839777f1d2fd4dbfc98b0fcaa9d2bf` — versão `10.78`
+**Produção:** `0b50d74bc1bb3eade28019d3d78d8cc447f7de7a` — 10.21
+**Classificação:** `V1_PRE_G4_READY_WITH_EXPLICIT_RESIDUAL_RISKS`
 **G4:** não autorizado. Nenhum push, deploy, alteração de Rules remotas, migração real ou ativação do protocolo novo foi executado.
 
 ## 1. Resultado
@@ -75,9 +75,9 @@ G1 permanece **PARTIAL**: o backup local é completo para o estado exportado, ma
 
 | Verificação | Resultado |
 |---|---|
-| `npm test` | **212 arquivos, 3.502 testes PASS** |
+| `npm test` | **212 arquivos, 3.503 testes PASS** |
 | `npm run test:rules` | **13 arquivos, 56 testes PASS** (com Auth/Firestore Emulator em 9099/8085) |
-| E2E release | **241 PASS, 3 skips deliberados, 0 falhas** |
+| E2E release | **242 PASS, 3 skips deliberados, 0 falhas** |
 | PWA dedicada | **2/2 PASS** |
 | Emulação Android/tablet | **1/1 PASS** (Chromium emulado; não é homologação física) |
 | Benchmark 128/256 | **PASS**: 1 escrita por intenção; 164 B vs 39.563/60.011 B do snapshot legado |
@@ -88,7 +88,7 @@ Os 3 skips do E2E são os dois testes PWA e o idle, executados separadamente com
 
 ### Revisão independente final
 
-Dois revisores independentes revisaram o candidato e os pontos críticos. A primeira passada encontrou P1 de escopo de rascunho por geração, exclusão concorrente sem comparação do documento inteiro, operação legada já marcada como conflito e `meta` sem `$root`. Todos foram corrigidos e provados com testes focados. A segunda passada, no commit `7a2f3552066e7607a644ec2aa3d76fcda05fb407`, emitiu **APPROVED** em ambos os pareceres, sem P0/P1 material remanescente.
+Dois revisores independentes revisaram o candidato e os pontos críticos. As passadas encontraram P1 de escopo de rascunho por geração, exclusão concorrente sem comparação do documento inteiro, operação legada já marcada como conflito, `meta` sem `$root`, outbox da geração ativa tratado como legado e perda do tempo local pausado do cronômetro na hidratação. Todos foram corrigidos e provados com testes focados. A passada final, no commit `9e446b7274839777f1d2fd4dbfc98b0fcaa9d2bf`, emitiu **APPROVED** em ambos os pareceres, sem P0/P1 material remanescente.
 
 ## 7. Matriz A01–A20
 
@@ -147,5 +147,3 @@ Dois revisores independentes revisaram o candidato e os pontos críticos. A prim
 ## 11. Pacote
 
 O ZIP `ESTUDO-ORGANIZADO-V1-SYNC-SIMPLIFICATION-G4-READY.zip` contém este relatório, o dossiê, a matriz, evidências sanitizadas dos consoles, inventário do backup, Política D, prova de retorno tardio, Cloudflare, emulação, revisão, diff, estado Git e `SHA256SUMS.txt`. Backups privados, dados acadêmicos, UID, e-mail, Account ID, tokens, `node_modules`, caches e artefatos de teste não entram no ZIP.
-
-

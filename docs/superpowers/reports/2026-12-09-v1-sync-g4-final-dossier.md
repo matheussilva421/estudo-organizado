@@ -1,10 +1,10 @@
 # Dossiê de autorização G4 — Estudo Organizado V1
 
-**Data:** 09/12/2026  
-**Candidato de código:** `7a2f3552066e7607a644ec2aa3d76fcda05fb407`  
-**Versão:** 10.77  
-**Produção:** 10.21 — `0b50d74bc1bb3eade28019d3d78d8cc447f7de7a`  
-**Classificação:** `V1_PRE_G4_READY_WITH_EXPLICIT_RESIDUAL_RISKS`  
+**Data:** 09/12/2026
+**Candidato de código:** `9e446b7274839777f1d2fd4dbfc98b0fcaa9d2bf`
+**Versão:** 10.78
+**Produção:** 10.21 — `0b50d74bc1bb3eade28019d3d78d8cc447f7de7a`
+**Classificação:** `V1_PRE_G4_READY_WITH_EXPLICIT_RESIDUAL_RISKS`
 **Decisão solicitada:** autorizar ou recusar a migração controlada. Nada remoto foi executado.
 
 ## 1. O que está comprovado
@@ -13,8 +13,8 @@
 - Retorno tardio: cliente 10.21 com estado/outbox legado é lido, comparado à projeção server-side e convertido em rascunhos; intenções seguras recebem CAS e intenções conflitantes permanecem sem escrita. Nenhum evento removido foi ressuscitado no teste.
 - Cloudflare: descoberta por `GET /backups`, metadados do escopo, paginação de KV e restauração em navegador novo. Worker content-addressed, sem ponteiro mutável; plano Free confirmado.
 - Backup real: 1.435.469 bytes, SHA-256 `832776336f9c05c646f02d6a2e24503fb3c711fe2eccf1d7379b99410fc4a204`, round-trip 446/446. 57 referências evento→aula ausentes são legadas e foram preservadas.
-- Regressão: 3.502 unitários, 56/56 Rules, 241 E2E com 3 skips executados à parte, PWA 2/2, emulação 1/1, idle 10 min sem writes/mutações/long tasks.
-- Revisão independente final: **APPROVED** por dois revisores no commit `7a2f3552066e7607a644ec2aa3d76fcda05fb407`, sem P0/P1 material remanescente.
+- Regressão: 3.503 unitários, 56/56 Rules, 242 E2E com 3 skips executados à parte, PWA 2/2, emulação 1/1, idle 10 min sem writes/mutações/long tasks.
+- Revisão independente final: **APPROVED** por dois revisores no commit `9e446b7274839777f1d2fd4dbfc98b0fcaa9d2bf`, sem P0/P1 material remanescente.
 
 ## 2. O que não está comprovado
 
@@ -57,6 +57,4 @@
 
 ## 7. Autorização mínima necessária
 
-Uma autorização de G4 deve citar este dossiê e o candidato `7a2f3552066e7607a644ec2aa3d76fcda05fb407`, a janela, o backup externo, a publicação de Rules/Worker, a migração da geração e a ativação de `simple`. Sem essa autorização, T15–T18, push, deploy, Rules remotas, migração real e ativação permanecem proibidos.
-
-
+Uma autorização de G4 deve citar este dossiê e o candidato `9e446b7274839777f1d2fd4dbfc98b0fcaa9d2bf`, a janela, o backup externo, a publicação de Rules/Worker, a migração da geração e a ativação de `simple`. Sem essa autorização, T15–T18, push, deploy, Rules remotas, migração real e ativação permanecem proibidos.
