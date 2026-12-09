@@ -176,3 +176,34 @@ Candidato `e40f013a4ca45586d5379b1559c1b68b19d2a09c`, versão 10.73. O runtime s
 | A20 | BLOCKED / NOT_RUN | sem G4, deploy, dispositivo real ou produção |
 
 Evidência final: `npm test` 3.481 PASS; `npm run test:rules` 56 PASS; E2E release 238 PASS, 3 skips deliberados, 0 falhas; PWA 2/2; benchmark 128/256 e idle de 10 min em `.goal-work/evidence/`. O benchmark mede protocolo no Emulator, não produção.
+
+## Fechamento final pré-G4 — 09/12/2026
+
+Candidato `7a2f3552066e7607a644ec2aa3d76fcda05fb407`, versão `10.77`. Política D, retorno tardio de cliente 10.21 e descoberta Cloudflare foram fechados no worktree. O fence continua local; nenhuma Rule, Worker ou migração foi publicada. G1 permanece **PARTIAL** (backup local e consoles confirmados; export remoto integral e dispositivos físicos NOT_RUN).
+
+| ID | Estado | Evidência / limite |
+|---|---|---|
+| A01 | PASS sintético | Auth Emulator, cache frio e UID isolado; login Google real NOT_RUN |
+| A02 | PASS sintético | reload offline, SW e projeção cacheada; físico NOT_RUN |
+| A03 | PASS | CRUD, reload e segundo cliente no runtime simple |
+| A04 | PASS sintético | Reta Final A→delete→B e replacement; dados reais NOT_RUN |
+| A05 | PASS | calendário/Ciclo e referências após hidratação |
+| A06 | PASS | timer, sessão, offline/reconexão e PWA |
+| A07 | PASS | edital, disciplina, assunto, importação, revisão, hábito e banca |
+| A08 | PASS | sessão cronometrada e convergência de status/tempo |
+| A09 | PASS | home, organizer, dashboard, histórico e estatísticas |
+| A10 | PASS sintético | contextos isolados e dois clientes; dois físicos NOT_RUN |
+| A11 | PASS com ressalva | CAS, rascunhos, conflitos e retorno legado; concorrência humana real NOT_RUN |
+| A12 | PASS sintético | quota simulada, rejeição, offline e reload; quota oficial NOT_RUN |
+| A13 | PASS local | botão Firestore, dedupe, offline e confirmação; produção NOT_RUN |
+| A14 | PASS local | descoberta, imutabilidade, 401/429/400/409, timeout e dois escopos; Worker remoto NOT_RUN |
+| A15 | PASS de contrato | envelope, parcial, legado, prévia e restauração isolada; Drive real NOT_RUN |
+| A16 | PARTIAL | conversão/rollback sintéticos; migração real bloqueada por G4 |
+| A17 | PASS sintético | PWA 2/2, offline/reload e sem overflow; profiling físico NOT_RUN |
+| A18 | PASS | idle 10 min e benchmark 128/256 no Emulator; quotas oficiais NOT_RUN |
+| A19 | PASS Emulator | Rules/fence/UID/segredo 56/56; Rules remotas não aplicadas |
+| A20 | BLOCKED/NOT_RUN | sem G4, deploy, dispositivo físico ou produção |
+
+Evidência final: `npm test` 212 arquivos/3.502 testes PASS; `npm run test:rules` 56/56 PASS; E2E release 241 PASS/3 skips/0 falhas; PWA 2/2; emulação 1/1; benchmark 128/256 e idle de 10 min em `.goal-work/evidence/`. Nenhum skip foi promovido a PASS.
+
+

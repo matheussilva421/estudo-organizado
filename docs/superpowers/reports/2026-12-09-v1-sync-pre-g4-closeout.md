@@ -1,5 +1,7 @@
 # Fechamento PRE-G4 — Estudo Organizado V1: Simplificação da Sincronização
 
+> **Documento histórico.** O fechamento final, com Política D, retorno tardio de cliente legado, descoberta Cloudflare e classificação G4 vigente, está em [2026-12-09-v1-sync-final-pre-g4.md](./2026-12-09-v1-sync-final-pre-g4.md).
+
 **Data:** 09/12/2026  
 **Candidato:** `e40f013a4ca45586d5379b1559c1b68b19d2a09c`
 
