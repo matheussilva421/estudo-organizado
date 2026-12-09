@@ -1,9 +1,9 @@
 # Fechamento PRE-G4 — Estudo Organizado V1: Simplificação da Sincronização
 
 **Data:** 09/12/2026  
-**Candidato:** `8da5ffaebaf31ffe1f13c7f7e81a4b2c35301b47`
+**Candidato:** `e40f013a4ca45586d5379b1559c1b68b19d2a09c`
 
-**Versão:** 10.72
+**Versão:** 10.73
 
 **Classificação operacional:** `V1_SIMPLIFICATION_CUTOVER_BLOCKED_WITH_EVIDENCE`
 
@@ -15,7 +15,7 @@ O caminho simple foi concluído e exercitado no runtime real do aplicativo em am
 
 A revisão independente inicial encontrou P1s reais. Eles foram corrigidos antes deste fechamento: reconciliação por snapshot completo, hidratação parcial segura, descarte do runtime na troca de UID, preservação de timer ativo, Worker Cloudflare content-addressed e autenticação fail-closed. A re-revisão final está registrada abaixo.
 
-G4 continua **não autorizado**. G1 permanece bloqueado por dados reais, UID/geração, dispositivos, backup acadêmico restaurado e confirmação de planos/quotas no console. A re-revisão independente também manteve dois bloqueios de produção: atomicidade do ponteiro no Cloudflare KV e política de escrita offline sobre baseline ainda não confirmada. T15–T18 não foram iniciadas; produção, Rules remotas, Worker remoto e V2 permanecem intocados.
+G4 continua **não autorizado**. G1 permanece bloqueado por dados reais, UID/geração, dispositivos, backup acadêmico restaurado e confirmação de planos/quotas no console. A atomicidade do Worker foi resolvida tornando `backupId` derivado do conteúdo; resta a política de escrita offline sobre baseline ainda não confirmada. T15–T18 não foram iniciadas; produção, Rules remotas, Worker remoto e V2 permanecem intocados.
 
 ## 2. Identidade
 
@@ -24,8 +24,8 @@ G4 continua **não autorizado**. G1 permanece bloqueado por dados reais, UID/ger
 | Repositório | `matheussilva421/estudo-organizado` |
 | Branch local | `codex/v1-sync-simplification` |
 | Baseline remota | `0b50d74bc1bb3eade28019d3d78d8cc447f7de7a` (produção 10.21) |
-| Candidato local | `8da5ffaebaf31ffe1f13c7f7e81a4b2c35301b47` (10.72) |
-| Commit anterior | `af12f7db1f632ccd415e5df3a3b8cc4064c67023` (10.71) |
+| Candidato local | `e40f013a4ca45586d5379b1559c1b68b19d2a09c` (10.73) |
+| Commit anterior | `8da5ffaebaf31ffe1f13c7f7e81a4b2c35301b47` (10.72) |
 | V2 remota | `7319faea783d3dab3120ce6cb6a56ce5faae8a8d` |
 | Firebase público | projeto `app-de-estudos-14564` (Spark declarado; quotas não verificadas) |
 | Hosting | Worker `estudo-organizado`, binding `ASSETS` |
@@ -39,23 +39,23 @@ G4 continua **não autorizado**. G1 permanece bloqueado por dados reais, UID/ger
 - Cache de autoridade/projeção e precache do Service Worker para reload offline.
 - Preservação de `_timerStart` e tempo local de sessão ativa durante deltas remotos.
 - Descarte do runtime na troca/logout de UID e recusa defensiva de reattach a outro UID.
-- Worker Cloudflare imutável com chave de conteúdo `immutable-content-v1:<hash>` + ponteiro por `backupId`; conflito concorrente retorna 409 sem sobrescrever conteúdo; `AUTH_TOKEN` ausente falha com 503.
+- Worker Cloudflare imutável com `backupId` derivado do conteúdo; não existe ponteiro mutável, conteúdos diferentes não colidem e `AUTH_TOKEN` ausente falha com 503.
 - Configuração Firebase injetada não é mais sobrescrita pelo módulo de produção; isso evita troca silenciosa de projeto quando o SW serve o módulo em cache.
 
 ## 4. Verificação final
 
 | Verificação | Resultado | Evidência |
 |---|---|---|
-| `npm test` | **211 arquivos, 3.481 testes PASS** | `.goal-work/evidence/pre-g4-npm-test-final.log` |
-| `npm run test:rules` | **13 arquivos, 56 testes PASS** | `.goal-work/evidence/pre-g4-test-rules-10.72.log` |
-| `npm run test:e2e:release` | **238 PASS, 3 skips deliberados, 0 falhas** | `.goal-work/evidence/pre-g4-e2e-release-10.72.log` |
+| `npm test` | **211 arquivos, 3.481 testes PASS** | `.goal-work/evidence/pre-g4-npm-test-10.73.log` |
+| `npm run test:rules` | **13 arquivos, 56 testes PASS** | `.goal-work/evidence/pre-g4-test-rules-10.73.log` |
+| `npm run test:e2e:release` | **238 PASS, 3 skips deliberados, 0 falhas** | `.goal-work/evidence/pre-g4-e2e-release-10.73.log` |
 | Grupo E2E simple | **25/25 PASS** | execução dedicada dos 14 arquivos simple |
-| PWA dedicada | **2/2 PASS** | `.goal-work/evidence/pre-g4-pwa-10.72.log` |
-| Benchmark 128/256 | PASS | `.goal-work/evidence/pre-g4-benchmark-emulator-10.72.log` e `pre-g4-benchmark-simple.json` |
+| PWA dedicada | **2/2 PASS** | `.goal-work/evidence/pre-g4-pwa-10.73.log` |
+| Benchmark 128/256 | PASS | `.goal-work/evidence/pre-g4-benchmark-emulator-10.73.log` e `pre-g4-benchmark-simple.json` |
 | Ociosidade 10 min | PASS; zero writes, zero mutações e zero long tasks | `.goal-work/evidence/pre-g4-idle-10min.json` |
 | ESLint | 0 erros | execução `npm run lint -- --quiet` |
 | Bundle Firebase | PASS | `npm run build:firebase` |
-| `bump:check` | PASS, 10.72 | execução final |
+| `bump:check` | PASS, 10.73 | execução final |
 | `git diff --check` | PASS | execução final |
 
 Skips deliberados do E2E: os dois testes PWA (executados na configuração dedicada, 2/2 PASS) e o benchmark de ociosidade de 10 minutos (executado com `SIMPLE_IDLE_BENCHMARK=1`).
@@ -88,7 +88,7 @@ O candidato grava um único documento por intenção, em vez de reescrever o sna
 | A11 | PARTIAL | conflitos/tombstones unitários e recuperação; escrita offline sobre baseline não confirmada ainda pode aplicar LWW no campo e exige decisão de G4. |
 | A12 | PARTIAL | quota simulada, rejeição, offline e reload PASS; política de conflito offline e quota oficial NOT_RUN. |
 | A13 | PASS local | botão Firestore, dedupe, offline e confirmação no Emulator; produção NOT_RUN. |
-| A14 | PARTIAL/BLOQUEADO | semântica local, dedupe, 401/429/409, timeout, dois escopos e preview PASS; KV Free não oferece CAS atômico para o ponteiro e o Worker remoto NOT_RUN. |
+| A14 | PASS local | Worker content-addressed, sem ponteiro mutável; dedupe, 401/429/400/409, timeout, dois escopos e preview PASS; Worker remoto NOT_RUN. |
 | A15 | PASS de contrato | envelope, parcial, legado, preview e restauração isolada; Drive/restore real NOT_RUN. |
 | A16 | PARTIAL | conversão/rollback sintéticos; migração real bloqueada por G1. |
 | A17 | PASS sintético | PWA, offline/reload, sem overflow; profiling físico NOT_RUN. |
@@ -103,7 +103,7 @@ O candidato grava um único documento por intenção, em vez de reescrever o sna
 | G0 | PASS — documentos aprovados e preservados. |
 | G1 | BLOCKED — falta inventário/export acadêmico real, UID/geração, pendências, dispositivos, restauração isolada e confirmação Spark/Free no console. |
 | G2 | PASS sintético no escopo local — runtime simple, offline/reload, botões, benchmark e idle; decisões de concorrência de produção pendentes. |
-| G3 | PASS técnico local / CUTOVER BLOQUEADO — Rules/fence 56/56, conversão/rollback e revisão; G1 e os dois bloqueios de produção impedem o corte. |
+| G3 | PASS técnico local / CUTOVER BLOQUEADO — Rules/fence 56/56, conversão/rollback e revisão; G1 e a política de conflito offline impedem o corte. |
 | G4 | NÃO SOLICITADO — nenhuma autorização específica; T15–T18 paradas. |
 | G5–G7 | NÃO INICIADOS. |
 
@@ -122,19 +122,18 @@ Sem os itens acima, o cutover não deve ser autorizado. Nenhum dado acadêmico r
 ## 9. Riscos e limitações
 
 - Emulator e Worker local não substituem quotas, latência, rede ou dispositivos reais.
-- O Worker content-addressed preserva conteúdos concorrentes e retorna 409 ao perdedor; a publicação remota ainda exige validação contra o KV/Free real e autorização G4.
+- O Worker content-addressed impede colisão de conteúdos por construção; a publicação remota ainda exige validação contra o KV/Free real e autorização G4.
 - A hidratação parcial preserva o estado local até o tipo dependente ficar conhecido; a UI pode mostrar dados locais antes da confirmação server-side, sem escrita por listener.
 - O idle final registrou zero long tasks, zero writes e zero mutações de DOM em 10 minutos; ainda não é um perfil de CPU de dispositivo físico.
 - O caminho simple está limitado ao runtime sintético/loopback; ativá-lo em produção continua sendo T15 e exige G4.
 
 ### 9.1 Revisão independente pós-correções
 
-A segunda revisão confirmou como fechados: snapshot completo contra órfãos, hidratação parcial, dispose na troca de UID, timer ativo, allowlist de ações e autenticação fail-closed. Ela manteve **BLOCKED** para dois pontos que não devem ser resolvidos por um patch local apressado:
+A segunda revisão confirmou como fechados: snapshot completo contra órfãos, hidratação parcial, dispose na troca de UID, timer ativo, allowlist de ações e autenticação fail-closed. O bloqueio de atomicidade do Worker foi resolvido: `backupId` é derivado do conteúdo, não existe ponteiro mutável e conteúdos diferentes não podem compartilhar ID. Permanece **um** bloqueio de decisão de produção:
 
-1. **Cloudflare KV sem CAS atômico.** O Worker content-addressed preserva os conteúdos concorrentes, mas o ponteiro por `backupId` ainda pode mudar entre regiões sob corrida. Para produção, a decisão exige Durable Object/D1 ou contrato de snapshot ID derivado do conteúdo; nenhum recurso pago ou deploy foi criado.
-2. **Edição offline sobre baseline não confirmada.** O patch por campo pode sobrescrever uma alteração concorrente do mesmo campo quando o Firestore reconectar. A correção exigiria decisão de produto/arquitetura (conflito explícito, rebase ou operação online-only) sem reintroduzir uma segunda fila automática, o que a SPEC proíbe.
+1. **Edição offline sobre baseline não confirmada.** O patch por campo pode sobrescrever uma alteração concorrente do mesmo campo quando o Firestore reconectar. A correção exigiria decisão de produto/arquitetura (conflito explícito, rebase ou operação online-only) sem reintroduzir uma segunda fila automática, o que a SPEC proíbe.
 
-Esses pontos, somados a G1, tornam o G4 **NO-GO** neste momento. O candidato é recuperável e local; não há autorização para publicá-lo.
+Esse ponto, somado a G1, mantém o G4 **NO-GO** neste momento. O candidato é recuperável e local; não há autorização para publicá-lo.
 
 ## 10. Pacote de evidências
 
@@ -143,5 +142,5 @@ O ZIP `ESTUDO-ORGANIZADO-V1-SYNC-SIMPLIFICATION-PRE-G4-CLOSEOUT.zip` reúne este
 ## 11. Próxima ação
 
 1. Restaurar G1 com o checklist da seção 8.
-2. Decidir, sob G4, o armazenamento atômico do Worker de backup e a política de conflito offline.
+2. Decidir, sob G4, a política de conflito para edição offline.
 3. Somente então autorizar T15–T18. Não executar push do candidato, deploy, Rules remotas ou migração antes de autorização específica.

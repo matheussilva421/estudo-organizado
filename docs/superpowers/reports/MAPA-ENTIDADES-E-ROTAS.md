@@ -150,7 +150,7 @@ Os skips são `simple-backup`, `simple-domain`, `simple-quota-manual`, `simple-u
 
 ## Fechamento PRE-G4 — 09/12/2026
 
-Candidato `8da5ffaebaf31ffe1f13c7f7e81a4b2c35301b47`, versão 10.72. O runtime simple foi exercitado no app real com Auth/Firestore Emulator e Chrome. A paridade de produto A03/A05–A09 e o carregamento offline com Service Worker passaram em cenários sintéticos. G1 continua bloqueado e G4 não foi solicitado.
+Candidato `e40f013a4ca45586d5379b1559c1b68b19d2a09c`, versão 10.73. O runtime simple foi exercitado no app real com Auth/Firestore Emulator e Chrome. A paridade de produto A03/A05–A09, o carregamento offline com Service Worker e o Worker content-addressed passaram em cenários sintéticos. G1 continua bloqueado e G4 não foi solicitado.
 
 | ID | Estado | Evidência / limite |
 |---|---|---|
