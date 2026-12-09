@@ -136,11 +136,8 @@ test('A08/A09: records a timed session through the simple UI and reconciles offl
 
   await primary.context.setOffline(false);
   await expect.poll(() => primary.page.evaluate(() => navigator.onLine)).toBe(true);
-
-  // Policy D: offline baseline edits are preserved as drafts; the explicit
-  // manual Firestore button is the user-approved reapplication point.
-  await primary.page.evaluate(() => window.EstudoApp.navigate('config'));
-  await primary.page.locator('[data-testid="simple-firestore-sync-now"]').click();
+  await expect.poll(() => primary.page.evaluate(() =>
+    window.EstudoApp.simpleRuntime.completeness?.source), { timeout: 20_000 }).toBe('server');
   await primary.page.evaluate(() => window.EstudoApp.navigate('med'));
 
   await primary.page.locator(
@@ -175,6 +172,18 @@ test('A08/A09: records a timed session through the simple UI and reconciles offl
     assId: 'ass_1',
     tiposEstudo: ['leitura'],
   });
+
+  // Policy D: timer edits are local-only until this explicit session save.
+  // The manual button is the user-approved point to reapply any draft.
+  await primary.page.evaluate(() => window.EstudoApp.navigate('config'));
+  await primary.page.locator('[data-testid="simple-firestore-sync-now"]').click();
+  await expect.poll(async () => (await harness.readSimpleDoc(primary.page, {
+    uid: account.localId, generationId: GENERATION_ID, kind: 'eventos', id: SESSION_ID,
+  }))?.tempoAcumulado, { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => primary.page.evaluate(async () =>
+    (await window.EstudoApp.simpleRuntime.repository.listRecoveryDrafts()).length), {
+    timeout: 15_000,
+  }).toBe(0);
 
   await expect.poll(() => harness.readSimpleDoc(second.page, {
     uid: account.localId,

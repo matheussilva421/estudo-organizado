@@ -315,12 +315,16 @@ export function projectionToState(projection, localState = {}) {
     const localEvents = new Map((next.eventos || []).map(event => [event.id, event]));
     const remoteEvents = valuesOf(projection, 'eventos').map(event => {
       const local = localEvents.get(event.id);
-      if (!local?._timerStart) return event;
+      const localTempo = Number(local?.tempoAcumulado) || 0;
+      const remoteTempo = Number(event.tempoAcumulado) || 0;
+      // Timer actions are local-only until the session is saved. Keep the
+      // local elapsed time when it is ahead of the server echo, and keep an
+      // active timer pinned to the local clock.
+      if (!local?._timerStart && localTempo <= remoteTempo) return event;
       return {
         ...event,
-        _timerStart: local._timerStart,
-        tempoAcumulado: Math.max(Number(event.tempoAcumulado) || 0,
-          Number(local.tempoAcumulado) || 0),
+        _timerStart: local?._timerStart ?? null,
+        tempoAcumulado: Math.max(remoteTempo, localTempo),
       };
     });
     const remoteIds = new Set(remoteEvents.map(event => event.id));

@@ -375,6 +375,9 @@ export async function discoverLegacyReturn({ uid, generation, projection,
   if (completeness.source !== 'server' || completeness.complete !== true) return null;
   const scopes = await localApi.listLegacyRecoveryScopes(uid);
   for (const scope of scopes) {
+    // The active simple generation also has a local state row. Its pending
+    // operations belong to this runtime, not to a late legacy client.
+    if (scope.generationId === generation) continue;
     const data = await localApi.readLegacyRecoveryData(uid, scope.generationId);
     if (!data) continue;
     const plan = buildLegacyReturnPlan({

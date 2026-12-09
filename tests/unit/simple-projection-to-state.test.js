@@ -108,6 +108,20 @@ describe('projectionToState', () => {
     expect(adapted.eventos).toEqual([derived]);
   });
 
+  it('preserves local elapsed timer time until the session is saved', () => {
+    const state = createBaseState({ eventos: [] });
+    const projection = knownProjection(state);
+    projection.data.eventos = {
+      ev_timer: { id: 'ev_timer', titulo: 'Timer', data: '2026-12-09', status: 'agendado',
+        tempoAcumulado: 1, duracao: 60 },
+    };
+    const adapted = projectionToState(projection, {
+      eventos: [{ id: 'ev_timer', titulo: 'Timer', data: '2026-12-09', status: 'agendado',
+        tempoAcumulado: 4, duracao: 60, _timerStart: null }],
+    });
+    expect(adapted.eventos[0]).toMatchObject({ _timerStart: null, tempoAcumulado: 4 });
+  });
+
   it('clears meta-derived local fields and tombstones absent from a complete snapshot', () => {
     const state = createBaseState();
     const projection = knownProjection({ ...state, planejamento: null, ciclo: null, cronoLivre: null, bancaRelevance: null, syncTombstones: [] });
