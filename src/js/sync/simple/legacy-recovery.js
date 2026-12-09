@@ -127,6 +127,14 @@ function planForOperation({ uid, generation, legacyGeneration, operation, local,
   const localRecord = local !== undefined ? local : (operation.action === 'delete' ? undefined :
     (localFromState || operation.data));
 
+  if (operation.status === 'conflict') {
+    return conflict({
+      uid, generation, legacyGeneration, kind, docId, entityKey: operation.entityKey,
+      opId: operation.opId, reason: 'legacy-conflict', local: localRecord, remote,
+      changes: conflictChanges(kind, docId, localRecord, remote),
+    });
+  }
+
   if (openConflict) {
     const localVersion = openConflict.localVersion?.record || openConflict.local || localRecord;
     const remoteVersion = openConflict.remoteVersion?.record || openConflict.remote || remote;

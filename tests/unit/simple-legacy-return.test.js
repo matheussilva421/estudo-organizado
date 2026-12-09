@@ -136,6 +136,12 @@ describe('legacy return recovery', () => {
       pendingWrites: [] });
   });
 
+  it('never turns a legacy conflict operation into a blind patch', () => {
+    const result = plan({ operations: [operation({ status: 'conflict' })] });
+    expect(result.intents[0]).toMatchObject({ status: 'conflict', reason: 'legacy-conflict',
+      pendingWrites: [] });
+  });
+
   it('keeps a legacy conflict record as material evidence', () => {
     const result = plan({ operations: [], conflicts: [{
       uid, generationId: legacyGeneration, entityKey: `evento:${eventId}`, entityId: eventId,
