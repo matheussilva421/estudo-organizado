@@ -42,6 +42,29 @@ test('rejected intent survives reload and stays isolated by UID without replay',
   expect(drafts.other).toEqual([]);
 });
 
+test('recovery drafts remain scoped to their generation', async ({ page }) => {
+  await openSyntheticPage(page);
+  const result = await page.evaluate(async () => {
+    const recovery = await import('/js/sync/simple/recovery.js');
+    await recovery.saveRecoveryDraft({
+      uid: 'generation-user', generation: 'generation-a', intentId: 'draft-a',
+      action: 'create', kind: 'eventos', docId: 'event-a', data: { id: 'event-a' },
+    });
+    await recovery.saveRecoveryDraft({
+      uid: 'generation-user', generation: 'generation-b', intentId: 'draft-b',
+      action: 'create', kind: 'eventos', docId: 'event-b', data: { id: 'event-b' },
+    });
+    return {
+      a: await recovery.listRecoveryDrafts({ uid: 'generation-user', generation: 'generation-a' }),
+      b: await recovery.listRecoveryDrafts({ uid: 'generation-user', generation: 'generation-b' }),
+    };
+  });
+  expect(result.a).toMatchObject([{ intentId: 'draft-a' }]);
+  expect(result.a.every(draft => draft.generation === 'generation-a')).toBe(true);
+  expect(result.b).toMatchObject([{ intentId: 'draft-b' }]);
+  expect(result.b.every(draft => draft.generation === 'generation-b')).toBe(true);
+});
+
 test('simulated IndexedDB quota blocks the Firestore write', async ({ page }) => {
   await openSyntheticPage(page);
   const result = await page.evaluate(async () => {

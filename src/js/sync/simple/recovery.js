@@ -118,7 +118,8 @@ export async function listRecoveryDrafts(scope) {
   const committed = transactionComplete(tx);
   const rows = await requestResult(tx.objectStore(RECOVERY_STORE).getAll());
   await committed;
-  return rows.filter(row => row.schemaVersion === RECOVERY_DB_VERSION && row.uid === scope.uid)
+  return rows.filter(row => row.schemaVersion === RECOVERY_DB_VERSION && row.uid === scope.uid &&
+    (scope.generation === undefined || row.generation === scope.generation))
     .sort((left, right) => String(left.createdAt).localeCompare(String(right.createdAt)) ||
       String(left.intentId).localeCompare(String(right.intentId)))
     .map(({ key: _key, ...draft }) => draft);
