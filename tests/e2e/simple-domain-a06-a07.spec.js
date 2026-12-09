@@ -17,6 +17,7 @@ const AULA_ID = 'aula_a06_a07_base';
 
 let harness;
 const contexts = [];
+let projectSequence = 0;
 
 function localDateOffset(days = 0) {
   const date = new Date();
@@ -139,7 +140,8 @@ async function reloadSimpleApp(session) {
 
 test.describe('A06 + A07 no runtime simple pela interface real', () => {
   test.beforeEach(async () => {
-    harness = await createSimpleAppHarness({ projectId: PROJECT_ID });
+    projectSequence += 1;
+    harness = await createSimpleAppHarness({ projectId: `${PROJECT_ID}-${projectSequence}` });
   });
 
   test.afterEach(async () => {

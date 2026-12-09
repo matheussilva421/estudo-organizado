@@ -350,6 +350,7 @@ const ACTION_PREFIXES = [
   'desfazer-etapa', 'set-theme',
   'import-edital',
   'parse-banca-text',
+  'remover-planejamento', 'restaurar-planejamento-arquivado', 'clear-ciclo-events',
 ];
 
 export function isDomainAction(action) {

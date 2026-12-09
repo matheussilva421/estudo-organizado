@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createBaseState, createDisciplina, createEdital, createEvento } from '../helpers/state-builders.js';
-import { buildCommand, executeCommand, normalizeStateRecords } from '../../src/js/sync/simple/domain-commands.js';
+import { buildCommand, executeCommand, isDomainAction, normalizeStateRecords } from '../../src/js/sync/simple/domain-commands.js';
 import {
   beginAction,
   createActionBridge,
@@ -290,5 +290,14 @@ describe('simple domain commands', () => {
     const legacyReturn = invokeActionHandler('save-edital', null, null, () => expectedPromise);
 
     expect(legacyReturn).toBe(expectedPromise);
+  });
+});
+
+describe('simple domain action allowlist', () => {
+  it('captures planning and derived-event mutations introduced through real actions', () => {
+    expect(isDomainAction('remover-planejamento')).toBe(true);
+    expect(isDomainAction('restaurar-planejamento-arquivado')).toBe(true);
+    expect(isDomainAction('clear-ciclo-events')).toBe(true);
+    expect(isDomainAction('rf-quick-mark')).toBe(true);
   });
 });

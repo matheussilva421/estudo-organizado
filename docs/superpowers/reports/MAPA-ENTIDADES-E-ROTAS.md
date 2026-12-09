@@ -147,3 +147,32 @@ O candidato `0692c61c9826cd123d546b46b8ecc2713836f4e7`, versão 10.70, foi revis
 - ESLint: 0 erros, 3.129 warnings não impeditivos.
 
 Os skips são `simple-backup`, `simple-domain`, `simple-quota-manual`, `simple-ui` e dois casos PWA; os PWA foram executados separadamente e passaram. A03/A05–A09 continuam exigindo o harness de produto previsto para T15. Nenhum skip foi convertido em PASS.
+
+## Fechamento PRE-G4 — 09/12/2026
+
+Candidato `af12f7db1f632ccd415e5df3a3b8cc4064c67023`, versão 10.71. O runtime simple foi exercitado no app real com Auth/Firestore Emulator e Chrome. A paridade de produto A03/A05–A09 e o carregamento offline com Service Worker passaram em cenários sintéticos. G1 continua bloqueado e G4 não foi solicitado.
+
+| ID | Estado | Evidência / limite |
+|---|---|---|
+| A01 | PASS sintético | Auth Emulator, primeiro acesso, cache frio e UID isolado; login Google real NOT_RUN |
+| A02 | PASS sintético | reload offline com SW, projeção cacheada e recuperação; aparelho físico NOT_RUN |
+| A03 | PASS | `simple-domain-a03-a05.spec.js`: criar, editar, excluir, reload e segundo cliente |
+| A04 | PASS sintético | Reta Final A→delete→B, reload e segundo cliente; dados reais NOT_RUN |
+| A05 | PASS | `simple-domain-a03-a05.spec.js`: Ciclo e referências após hidratação |
+| A06 | PASS | `simple-domain-a08-a09.spec.js`: timer, pausa, sessão, histórico e offline/reconexão |
+| A07 | PASS | `simple-domain-a06-a07.spec.js`: edital, disciplina, assunto, importação, arquivamento, revisão, hábito e banca |
+| A08 | PASS | sessão cronometrada, status/tempo/sessão convergindo e segundo cliente |
+| A09 | PASS | home, Study Organizer, dashboard, histórico e estatísticas no runtime simple |
+| A10 | PASS sintético | contextos isolados e dois clientes; dois aparelhos físicos NOT_RUN |
+| A11 | PARTIAL | conflitos/tombstones unitários; concorrência real entre usuários NOT_RUN |
+| A12 | PASS sintético | quota simulada, rejeição, offline e reload; quota oficial NOT_RUN |
+| A13 | PASS local | botão Firestore, dedupe, offline e confirmação; produção NOT_RUN |
+| A14 | PASS local | Worker imutável local, 401/429/409, timeout, dois escopos e preview; Worker remoto NOT_RUN |
+| A15 | PASS de contrato | envelope completo/parcial/legado, preview e restore isolado; Drive real NOT_RUN |
+| A16 | PARTIAL | conversão/rollback sintéticos; migração real bloqueada por G1 |
+| A17 | PASS sintético | PWA dedicada 2/2, offline/reload e sem overflow; profiling físico NOT_RUN |
+| A18 | PASS | 10 min idle, zero writes e zero mutações de DOM; quotas oficiais NOT_RUN |
+| A19 | PASS Emulator | 56/56 testes, incluindo Rules, UID, segredo e fence |
+| A20 | BLOCKED / NOT_RUN | sem G4, deploy, dispositivo real ou produção |
+
+Evidência final: `npm test` 3.477 PASS; `npm run test:rules` 56 PASS; E2E release 238 PASS, 3 skips deliberados, 0 falhas; PWA 2/2; benchmark 128/256 e idle de 10 min em `.goal-work/evidence/`. O benchmark mede protocolo no Emulator, não produção.

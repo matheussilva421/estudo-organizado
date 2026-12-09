@@ -32,7 +32,7 @@ registerAction('rf-set-filtro', (el) => {
 
 registerAction('rf-quick-mark', (el) => {
   const blocoId = el.dataset.blocoId;
-  import('../../logic/reta-final.js').then(({ quickCompleteRetaFinalBloco }) => {
+  return import('../../logic/reta-final.js').then(({ quickCompleteRetaFinalBloco }) => {
     if (!quickCompleteRetaFinalBloco(blocoId)) {
       showToast('Não foi possível marcar este bloco como estudado.', 'error');
       return;

@@ -12,6 +12,7 @@ const PASSWORD = 'simple-a03-a05-password';
 
 let harness;
 const openSessions = [];
+let projectSequence = 0;
 
 function localDateString(date = new Date()) {
   const year = date.getFullYear();
@@ -114,7 +115,8 @@ async function assertNoCommandFailures(page) {
 }
 
 test.beforeEach(async () => {
-  harness = await createSimpleAppHarness({ projectId: PROJECT_ID });
+  projectSequence += 1;
+  harness = await createSimpleAppHarness({ projectId: `${PROJECT_ID}-${projectSequence}` });
   openSessions.length = 0;
 });
 

@@ -1,5 +1,7 @@
 # Dossiê G4 — Estudo Organizado V1: Simplificação da Sincronização
 
+> **Documento histórico.** O fechamento técnico vigente está em [2026-12-09-v1-sync-pre-g4-closeout.md](./2026-12-09-v1-sync-pre-g4-closeout.md). Este dossiê registra o estado anterior ao runtime simple de produto e não deve ser usado como evidência final.
+
 **Data:** 09/12/2026
 
 **Candidato de código:** `0692c61c9826cd123d546b46b8ecc2713836f4e7`

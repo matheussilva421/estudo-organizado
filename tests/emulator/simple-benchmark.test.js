@@ -256,7 +256,7 @@ it('records comparable 128/256-block metrics for simple and legacy snapshot prot
       caveat: 'Emulator locality is not production latency, billing or device performance.',
     },
     baseline: 'Legacy 10.21 snapshots/main full-document write path, unchanged in this tree',
-    candidate: '10.70 simple per-entity repository and projection',
+    candidate: '10.71 simple per-entity repository and projection',
     datasets: [small, large],
     methodology: {
       coldStart: 'Time from opening seven listeners until all kinds are server-confirmed',
