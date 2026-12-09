@@ -150,7 +150,7 @@ Os skips são `simple-backup`, `simple-domain`, `simple-quota-manual`, `simple-u
 
 ## Fechamento PRE-G4 — 09/12/2026
 
-Candidato `af12f7db1f632ccd415e5df3a3b8cc4064c67023`, versão 10.71. O runtime simple foi exercitado no app real com Auth/Firestore Emulator e Chrome. A paridade de produto A03/A05–A09 e o carregamento offline com Service Worker passaram em cenários sintéticos. G1 continua bloqueado e G4 não foi solicitado.
+Candidato `8da5ffaebaf31ffe1f13c7f7e81a4b2c35301b47`, versão 10.72. O runtime simple foi exercitado no app real com Auth/Firestore Emulator e Chrome. A paridade de produto A03/A05–A09 e o carregamento offline com Service Worker passaram em cenários sintéticos. G1 continua bloqueado e G4 não foi solicitado.
 
 | ID | Estado | Evidência / limite |
 |---|---|---|
@@ -175,4 +175,4 @@ Candidato `af12f7db1f632ccd415e5df3a3b8cc4064c67023`, versão 10.71. O runtime s
 | A19 | PASS Emulator | 56/56 testes, incluindo Rules, UID, segredo e fence |
 | A20 | BLOCKED / NOT_RUN | sem G4, deploy, dispositivo real ou produção |
 
-Evidência final: `npm test` 3.477 PASS; `npm run test:rules` 56 PASS; E2E release 238 PASS, 3 skips deliberados, 0 falhas; PWA 2/2; benchmark 128/256 e idle de 10 min em `.goal-work/evidence/`. O benchmark mede protocolo no Emulator, não produção.
+Evidência final: `npm test` 3.481 PASS; `npm run test:rules` 56 PASS; E2E release 238 PASS, 3 skips deliberados, 0 falhas; PWA 2/2; benchmark 128/256 e idle de 10 min em `.goal-work/evidence/`. O benchmark mede protocolo no Emulator, não produção.
