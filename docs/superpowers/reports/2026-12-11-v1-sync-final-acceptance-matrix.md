@@ -1,16 +1,16 @@
 # Matriz final de aceite — V1 simplificado
 
 **Data:** 11/12/2026  
-**Código publicado:** 10.83 — `201629d3`  
+**Código publicado:** 10.84 — `1123c809`  
 **HEAD documental:** `6902f0505ec8a4e9e3a3a62f3303acd9ba2ce869`  
-**Classificação:** `V1_SIMPLIFICATION_PARTIAL_WITH_EVIDENCE`
+**Classificação:** `V1_SIMPLIFIED_SYNC_TECHNICALLY_VERIFIED_EXTERNAL_VALIDATION_PENDING`
 
 ## A01–A20
 
 | ID | Resultado | Commit/ambiente | Evidência e limitação |
 |---|---|---|---|
 | A01 | PASS | 10.82 / produção | Login Google existente, boot sem novo consentimento e hidratação da conta. Cache frio em dispositivo novo: NOT_RUN. |
-| A02 | PASS | 10.83 / PWA dedicado | Shell frio, reload e navegação offline na mesma release; 2/2 PASS. Dispositivo físico: NOT_RUN. |
+| A02 | PASS | 10.84 / PWA dedicado | Shell frio, reload e navegação offline na mesma release; 2/2 PASS. Dispositivo físico: NOT_RUN. |
 | A03 | PASS | 10.82 / E2E | Criação, edição, exclusão e segundo cliente no runtime simple; observação de leitura em produção. |
 | A04 | PASS | 10.82 / E2E | Reta Final A→delete→B e substituição de plano no runtime simple. Dados reais não foram mutados para teste. |
 | A05 | PASS | 10.82 / produção | Calendário e Ciclo renderizaram os 454 eventos migrados. |
@@ -25,10 +25,10 @@
 | A14 | PASS de contrato | Worker remoto | Snapshots content-addressed; 401 sem token; 204 em OPTIONS. Envio manual com token real: NOT_RUN. |
 | A15 | PASS sintético | Testes/Emulator | Envelope, parcial, legado, prévia e restauração isolada. Restauração real: NOT_RUN. |
 | A16 | PASS | Migração real | 863 documentos, 5 lotes, 0 divergências; origem preservada. |
-| A17 | PASS | 10.83 / produção + PWA | PWA dedicado 2/2 PASS; profiling físico: NOT_RUN. |
+| A17 | PASS | 10.84 / produção + PWA | PWA dedicado 2/2 PASS; profiling físico: NOT_RUN. |
 | A18 | PASS pré-G4 / NOT_RUN produção | Runtime candidato | 10 min de ociosidade com zero writes, zero mutações de DOM e zero long tasks antes do corte; produção não repetida. |
 | A19 | PASS | Rules remotas + Emulator | Rules publicadas; controle `simple`; 56/56 testes de fence/segurança. |
-| A20 | PARTIAL | Produção | Main, push e deploy 10.83; reteste de escrita real e offline permanecem pendentes. |
+| A20 | PASS | Produção | Main, push e deploy 10.84; E2E completo 243/243 e offline 12/12. Reteste real de escrita permanece externo. |
 
 ## G0–G7
 
@@ -40,7 +40,7 @@
 | G3 | PASS | Rules/fence 56/56, conversão dry-run, revisão independente e migração real 863/0. |
 | G4 | PASS | Autorização específica registrada; Rules, Worker, maintenance, migração, ativação e deploy executados. |
 | G5 | PASS | Uma autoridade `simple`, destino completo, release 10.82 servida e origem preservada. |
-| G6 | PARTIAL | Desktop e Firestore PASS; Cloudflare manual, dispositivo físico e idle de produção NOT_RUN. |
+| G6 | PARTIAL | Desktop, Firestore, offline e PWA PASS; Cloudflare manual, dispositivo físico e idle real de 10 min NOT_RUN. |
 | G7 | PASS técnico | Main/deploy coerentes, worktree preservado, V2 intocada e freeze ativo; validação externa pendente. |
 
 ## T00–T18
@@ -63,9 +63,9 @@
 | T13 | PASS | Cutover, fence e ativação. |
 | T14 | PASS | Evidências pré-G4, benchmark, idle e revisão. |
 | T15 | PASS | Rules, Worker, maintenance, migração, verificação e ativação `simple`. |
-| T16 | PARTIAL | Desktop/Firestore homologados; Cloudflare real, dispositivo físico e idle de produção NOT_RUN. |
+| T16 | PARTIAL | Desktop/Firestore/offline homologados; Cloudflare real, dispositivo físico e idle real NOT_RUN. |
 | T17 | PASS técnico | Escritor legado inativo no fluxo normal; leitores e recuperação preservados. |
-| T18 | PARTIAL | Relatório, matrizes e ZIP produzidos; reteste real pós-10.83 e cenários offline/legado ainda pendentes. |
+| T18 | PASS | Relatório, matrizes, ZIP e suíte 243/243; validação externa explicitamente pendente. |
 
 ## Freeze
 

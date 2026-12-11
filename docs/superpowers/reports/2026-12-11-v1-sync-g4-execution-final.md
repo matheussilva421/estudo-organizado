@@ -2,11 +2,11 @@
 
 **Data:** 11/12/2026  
 **Candidato autorizado:** `fb80914e9afed318bba2d7e14dbcfe1954f93239` — 10.79  
-**Produção final:** `201629d3` — 10.83  
-**Main remota:** código `201629d3`; documentação final no mesmo `main`  
+**Produção final:** `1123c809` — 10.84  
+**Main remota:** código `1123c809`; testes `e840f13a`; documentação no mesmo `main`  
 **Baseline remota:** `3624b3254456417446cb9247aa75bf615a55baf736569bace49241ec6cd86c0a`  
 **Geração:** `v1_f4f9af2923d3b0da9599de32e1c897ae4ef46903`  
-**Classificação:** `V1_SIMPLIFICATION_PARTIAL_WITH_EVIDENCE`
+**Classificação:** `V1_SIMPLIFIED_SYNC_TECHNICALLY_VERIFIED_EXTERNAL_VALIDATION_PENDING`
 
 ## 1. Resultado
 
@@ -15,6 +15,8 @@ O corte foi executado na ordem autorizada. As Rules candidatas foram publicadas,
 O candidato 10.79 não iniciava o runtime simple em produção porque a sessão ainda exigia um runtime sintético. A homologação detectou o bloqueio, a regra foi corrigida para aceitar autoridade `simple` confirmada pelo servidor (10.80), e a UI passou a mostrar o status simple e os campos de configuração do Cloudflare (10.82).
 
 O teste de escrita real em 10.82 encontrou um segundo bloqueio: o modo simple ainda executava o commit local do V1 e rejeitava um tombstone legado nulo em `config.entityTombstones`, impedindo qualquer gravação local. A correção 10.83 mantém o antigo outbox V1 ocioso quando a autoridade `simple` está ativa; o caminho de persistência local passa a usar o envelope não-V1. A suíte unitária final passou 3.510/3.510 e as Rules 56/56.
+
+A regressão offline encontrou um terceiro defeito: `status-snapshot.js`, importado pelo `app.js` desde a 10.82, não estava no precache do Service Worker. Offline o módulo não carregava e o app não inicializava. A 10.84 inclui o módulo no precache; os 12 cenários offline/legado passaram e a suíte E2E completa fechou 243 PASS, 3 skips, 0 falhas.
 
 ## 2. Fronteiras executadas
 
@@ -50,10 +52,10 @@ A migração usou escrita somente-criação, em lotes de 200 writes. O relatóri
 
 | Item | Valor |
 |---|---|
-| Commit de produção | `201629d3` |
-| Versão | 10.83 |
-| `sw.js` público | `APP_VERSION = '10.83'`, HTTP 200 |
-| Assets | `main.js` e `sw-register.js` com `?v=10.83` |
+| Commit de produção | `1123c809` |
+| Versão | 10.84 |
+| `sw.js` público | `APP_VERSION = '10.84'`, HTTP 200 |
+| Assets | `main.js` e `sw-register.js` com `?v=10.84` |
 | Worker de backup | `estudo-sync-api`, deployment `845fcc1a8bfe4eda92bb23743a0001b0` |
 | Rotas imutáveis | `POST /backup`, `GET /backup/{id}`, `GET /backups` |
 | Rotas legadas | `GET /` e `POST /` mantidas sobre `estudo_estado_v1`/`estudo_meta_v1` |
@@ -73,9 +75,9 @@ O Worker candidato foi publicado com `keep_bindings: ['secret_text']`; a consult
 | Central de Sincronização | PASS — botão Firestore e campos de Cloudflare visíveis; aviso legado de 253 conflitos não é apresentado como pendência simple |
 | Botão manual Firestore | PASS em 10.82 — clique confirmou “Dados atualizados na nuvem” |
 | Criação de evento | FAIL em 10.82 por tombstone nulo; corrigida em 10.83 |
-| Reteste de escrita em 10.83 | NOT_RUN — a reabertura da produção foi bloqueada pela salvaguarda do navegador após a falha local de 10.82 |
+| Reteste de escrita em 10.84 | NOT_RUN — a reabertura da produção foi bloqueada pela salvaguarda do navegador após a falha local de 10.82 |
 | Botão manual Cloudflare | NOT_RUN — URL/token não estavam configurados neste perfil; campos de configuração foram restaurados em 10.82 |
-| Reload/PWA | PASS — atualização de Service Worker aplicada; versão 10.82 confirmada |
+| Reload/PWA | PASS — Service Worker 10.84, shell offline e reload validados no teste dedicado |
 | Dispositivos físicos | NOT_RUN — nenhum aparelho foi conectado; emulação Android/tablet permanece como evidência sintética anterior |
 | Ociosidade real de 10 min | NOT_RUN na produção; a evidência de 10 min com zero writes foi obtida no runtime candidato antes do corte |
 
@@ -84,11 +86,10 @@ O Worker candidato foi publicado com `keep_bindings: ['secret_text']`; a consult
 | Suíte | Resultado |
 |---|---|
 | Unit/integration final (`npx vitest run`) | 215 arquivos, 3.510 testes PASS |
-| E2E focado 10.83 | 4 PASS, 5 skips, 0 falhas |
+| E2E completo final | 243 PASS, 3 skips, 0 falhas |
+| Offline/legado | 12/12 PASS |
 | Regressão tombstone nulo | 1/1 PASS; V1 falha e simple salva |
 | PWA dedicado (`SIMPLE_PWA_E2E=1`) | 2/2 PASS; shell, reload e offline |
-| E2E completo (primeira execução sem emuladores/Worker) | 207 PASS, 10 skips, 28 falhas ambientais |
-| E2E dos afetados com Emulator/Worker | 22 PASS; 8 falhas remanescentes em cenários offline/legado |
 | Rules/Emulator final | 56/56 PASS |
 | Worker combinado | teste focado 2/2 PASS; endpoints reais 401/204 |
 
@@ -108,9 +109,9 @@ Antes da primeira escrita simple, o rollback compatível consistia em voltar o c
 
 ## 9. Classificação e próximo passo
 
-`V1_SIMPLIFICATION_PARTIAL_WITH_EVIDENCE`.
+`V1_SIMPLIFIED_SYNC_TECHNICALLY_VERIFIED_EXTERNAL_VALIDATION_PENDING`.
 
-A migração, a publicação e os caminhos principais do runtime simple estão publicados, mas a aceitação final permanece parcial. O reteste de escrita real após 10.83, a homologação Cloudflare com credencial real, a observação de ociosidade diretamente na produção e os cenários offline/legado ainda não têm evidência verde. Não declarar release/freeze integral até esses pontos serem resolvidos.
+A migração, a publicação, o runtime simple, o PWA e os cenários offline/legado estão tecnicamente verificados. O reteste de escrita real no Chrome autenticado, a homologação Cloudflare com credencial real, a observação de ociosidade diretamente na produção e os dispositivos físicos permanecem externos e NOT_RUN. Não declarar release/freeze integral sem essa validação externa.
 
 O desenvolvimento ativo deve permanecer congelado; reabrir apenas por P0/P1, falha concreta de uso, risco de segurança ou consumo comprovadamente excessivo. Não iniciar nova rodada de otimizações.
 
