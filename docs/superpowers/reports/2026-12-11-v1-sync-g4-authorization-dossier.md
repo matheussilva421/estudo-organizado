@@ -1,8 +1,8 @@
 # Dossiê G4 — autorização da migração V1 simplificada
 
 **Data:** 11/12/2026
-**Candidato:** `9e446b7274839777f1d2fd4dbfc98b0fcaa9d2bf` — versão 10.78
-**HEAD documental anterior:** `f062c18c58350f27d8e985098ea8e4371b0cf839`
+**Candidato:** `fb80914e9afed318bba2d7e14dbcfe1954f93239` — versão 10.79
+**HEAD documental:** `ee0ad13f`
 **Produção:** 10.21 — `0b50d74bc1bb3eade28019d3d78d8cc447f7de7a`
 **Baseline remota:** `3624b3254456417446cb9247aa75bf615a55baf736569bace49241ec6cd86c0a`
 **Manifesto do dry-run:** `15fd7318feb6054e4b95b947eda04232d6660ca28ae34f2b4f56046c3b629273`
@@ -20,7 +20,7 @@
 ## 2. O que permanece bloqueado
 
 1. **Autoridade Admin:** as Rules permitem criar/atualizar `v1SimpleControl` apenas para token `admin`, e o namespace simple só aceita escrita quando o controle está em `simple`. A migração precisa gravar sob `maintenance` antes da ativação. Sem Admin SDK/credencial legítima, o cliente comum não consegue executar a sequência segura.
-2. **Runtime simple de produção:** o candidato 10.78 ainda inicia o runtime simple somente em ambiente sintético (`isSyntheticRuntime()`); T15 precisa habilitar o caminho de produção, com teste e revisão.
+2. **Runtime simple de produção:** o gate foi habilitado localmente no commit 10.79; falta apenas a validação de release/deploy após G4.
 3. **Deploy do Worker de backup:** o Worker content-addressed está validado localmente, mas ainda não foi publicado no Cloudflare.
 4. **Publicação da aplicação:** a produção está em 10.21; a integração main/push/deploy e a homologação final não foram executadas.
 
@@ -33,7 +33,7 @@
 5. Com Admin, escrever os registros convertidos em `v1SimpleNamespaces/{generation}` em lotes idempotentes; não apagar a origem.
 6. Verificar conjunto de IDs, conteúdo, relações, histórico, tombstones, recibos e equivalência semântica.
 7. Ativar `v1SimpleControl` em `simple`.
-8. Habilitar o runtime simple de produção, integrar a main, publicar a aplicação e validar login/leitura/offline/botões.
+8. Validar o runtime simple de produção já habilitado, integrar a main, publicar a aplicação e validar login/leitura/offline/botões.
 9. Executar homologação final; retirar o escritor legado ativo; manter apenas leitores de recuperação.
 10. Produzir o ZIP final e ativar `DEVELOPMENT_FREEZE`.
 
@@ -55,8 +55,17 @@
 
 ## 6. Autorização necessária
 
-> G4 — Autorizar a migração controlada do Estudo Organizado V1, candidato `9e446b7274839777f1d2fd4dbfc98b0fcaa9d2bf`, dossiê 11/12/2026, baseline `3624b3254456417446cb9247aa75bf615a55baf736569bace49241ec6cd86c0a`, incluindo o remapeamento determinístico das 114 colisões de slot, publicação de Rules e Worker, controle `maintenance`, fence, migração Admin para `v1SimpleNamespaces`, ativação exclusiva de `simple`, integração/push/deploy, homologação e retirada segura do legado, sem exclusão remota dos dados antigos.
+> G4 — Autorizar a migração controlada do Estudo Organizado V1, candidato `fb80914e9afed318bba2d7e14dbcfe1954f93239`, dossiê 11/12/2026, baseline `3624b3254456417446cb9247aa75bf615a55baf736569bace49241ec6cd86c0a`, incluindo o remapeamento determinístico das 114 colisões de slot, publicação de Rules e Worker, controle `maintenance`, fence, migração Admin para `v1SimpleNamespaces`, ativação exclusiva de `simple`, integração/push/deploy, homologação e retirada segura do legado, sem exclusão remota dos dados antigos.
 
 Sem essa autorização, nenhuma escrita remota, Rule, Worker, push, deploy ou migração será executado.
+
+
+
+
+## 7. Atualização do candidato 10.79
+
+O gate de produção foi implementado localmente no commit `fb80914e9afed318bba2d7e14dbcfe1954f93239`: quando a autoridade server-side é `simple`, o app inicia o runtime simple também fora do ambiente sintético. O adaptador manual Cloudflare passou a usar a configuração salva em produção. A produção continua em 10.21; nenhum deploy foi feito.
+
+Validação focal: 33 testes unitários de autoridade/app PASS. A suíte completa teve 3.502/3.503 testes PASS; o único teste de orçamento temporal excedeu 500 ms sob carga concorrente e passou isolado (24/24). A regressão E2E de referência 242 PASS/3 skips é anterior a esta alteração; a homologação específica do gate será repetida após G4.
 
 
