@@ -192,7 +192,7 @@ test.describe("Reta Final — editor inteligente", () => {
     await expect(minutos).toHaveValue("60");
     await minutos.fill("75");
     await page.locator('[data-action="rf-editor-save"]').click();
-    await expect(page.locator(".toast")).toContainText("Rascunho salvo");
+    await expect(page.locator(".toast.success")).toContainText("Rascunho salvo");
     await page.reload();
     await page.click('[data-view="ciclo"]');
     await page.locator('[data-action="rf-open-detail"]').first().click();
