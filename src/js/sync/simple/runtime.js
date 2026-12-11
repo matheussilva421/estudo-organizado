@@ -50,6 +50,7 @@ export async function startSimpleRuntime({
   onStatus,
   onError,
   baseline = null,
+  authority = null,
   readyTimeoutMs = 5_000,
 } = {}) {
   if (!services?.db) throw new Error('Simple runtime requires the Firebase singleton database.');
@@ -184,7 +185,7 @@ export async function startSimpleRuntime({
   });
 
   try {
-    session = openSimpleSession({ services, scope, mode: 'simple' });
+    session = openSimpleSession({ services, scope, mode: 'simple', authority });
     if (scope.uid) await attach(scope.uid, scope.epoch);
   } catch (error) {
     disposed = true;

@@ -245,6 +245,7 @@ async function completeInitialization(options = {}) {
           },
           onError: error => console.error('Falha no runtime simple:', error),
           baseline: options.v1Authority?.baseline || null,
+          authority,
         });
         runtime.ready.catch(error => {
           console.warn('Runtime simple aguardando snapshots completos:', error.message);

@@ -201,7 +201,28 @@ describe('simple Firebase session', () => {
         scope: {},
         mode: 'simple',
         gate: harnessGate(),
-      })).toThrow(/synthetic runtime/i);
+      })).toThrow(/server-confirmed simple authority/i);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('opens_simple_with_server_confirmed_authority_outside_synthetic_runtime', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubGlobal('window', {
+      location: { hostname: 'app.example.com' },
+      navigator: { webdriver: false },
+    });
+
+    try {
+      const session = openSimpleSession({
+        services: makeServices(),
+        scope: {},
+        mode: 'simple',
+        authority: 'simple',
+      });
+      session.dispose();
     } finally {
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
@@ -222,7 +243,7 @@ describe('simple Firebase session', () => {
         scope: {},
         mode: 'simple',
         gate: harnessGate(),
-      })).toThrow(/synthetic runtime/i);
+      })).toThrow(/server-confirmed simple authority/i);
     } finally {
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();

@@ -7,12 +7,12 @@ export { classifyAuthority } from './authority.js';
 
 const activeSessions = new WeakMap();
 
-function authorizeMode(mode) {
+function authorizeMode(mode, authority) {
   if (mode !== 'legacy' && mode !== 'simple') {
     throw new TypeError('Session mode must be legacy or simple.');
   }
-  if (mode === 'simple' && !isSyntheticRuntime()) {
-    throw new Error('Simple session requires a verified synthetic runtime.');
+  if (mode === 'simple' && !isSyntheticRuntime() && authority !== 'simple') {
+    throw new Error('Simple session requires a server-confirmed simple authority.');
   }
 }
 
@@ -43,9 +43,9 @@ function snapshotState(snapshot) {
  * onSnapshot(state) receives knowledge/records/durable/pending metadata.
  * Auth changes advance epoch; unresolvedIntents are owned by scope and preserved.
  */
-export function openSimpleSession({ services, scope, mode, gate } = {}) {
+export function openSimpleSession({ services, scope, mode, gate, authority } = {}) {
   void gate;
-  authorizeMode(mode);
+  authorizeMode(mode, authority);
   if (!scope || typeof scope !== 'object') throw new TypeError('A session scope is required.');
 
   const firebase = services ?? initFirebaseServices();
