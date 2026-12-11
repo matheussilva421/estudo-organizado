@@ -345,6 +345,10 @@ registerLegacySyncAction('sync-now', () => {
   return runManualSync('header-button');
 });
 registerLegacySyncAction('manual-sync-all', () => runManualSync('config-button'));
+registerAction('reload-app', () => {
+  globalThis.location?.reload();
+  return true;
+});
 registerAction('simple-cloudflare-backup', async () => {
   if (!isSimpleManualCloudflareInstalled()) return false;
   const result = await syncCloudflareManually();

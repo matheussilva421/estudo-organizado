@@ -7,6 +7,7 @@ import { state } from "../../store.js?v=8.37";
 import { esc } from "../../utils.js?v=8.37";
 import { isLegacySyncBlocked } from '../../sync/v1-next/bootstrap.js?v=8.37';
 import { buildSyncCenterModel } from "../../sync/sync-center.js?v=8.37";
+import { getSimpleStatusSnapshot } from "../../sync/simple/status-snapshot.js?v=8.37";
 import { getFirestoreSyncStatus } from "../../sync/firestore-sync-engine.js?v=8.37";
 import {
   isSimpleManualFirestoreInstalled,
@@ -453,6 +454,7 @@ function renderCloudflareConfigFields(source) {
 function buildCurrentSyncCenterModel() {
   return buildSyncCenterModel({
     state,
+    v1Status: getSimpleStatusSnapshot() || undefined,
     getFirestoreStatus: () => getFirestoreSyncStatus() || {},
     getCloudflareCreds: () => ({
       url: state.config?.cfUrl || "",
@@ -466,6 +468,7 @@ function buildCurrentSyncCenterModel() {
 function _renderSyncCenterCard() {
   const model = buildSyncCenterModel({
     state,
+    v1Status: getSimpleStatusSnapshot() || undefined,
     getFirestoreStatus: () => getFirestoreSyncStatus() || {},
     getCloudflareCreds: () => ({
       url: state.config?.cfUrl || "",
@@ -669,6 +672,13 @@ function renderQuietSyncCenterCard() {
         <div class="sync-manual-primary">
           <button type="button" class="btn btn-primary btn-sm" data-action="firestore-sync-now" data-testid="simple-firestore-sync-now"><i class="fa fa-sync"></i> Sincronizar Firestore</button>
           <span class="sync-manual-primary-meta">Confirma alterações pendentes no Firestore</span>
+        </div>` : ''}
+        ${v1Status ? `
+        <div class="sync-simple-cloudflare-config" style="margin-top:14px;">
+          <div class="config-desc">Backup independente no Cloudflare. Informe a URL do Worker e o token para habilitar o envio manual.</div>
+          ${renderCloudflareConfigFields({ id: 'cloudflare' })}
+          ${isSimpleManualCloudflareInstalled() ? '' : '<div class="config-desc">Depois de salvar, recarregue a página para ativar o botão de backup.</div>'}
+          <button type="button" class="btn btn-ghost btn-sm" data-action="reload-app"><i class="fa fa-rotate"></i> Recarregar para ativar</button>
         </div>` : ''}
         ${isSimpleManualCloudflareInstalled() ? `
         <div class="sync-manual-primary sync-manual-primary--cloudflare">

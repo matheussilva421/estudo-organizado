@@ -64,6 +64,7 @@ import {
 import { wireFirestores } from './sync/v1-next/remote.js';
 import { isSyntheticRuntime } from './sync/simple/authority.js';
 import { startSimpleRuntime } from './sync/simple/runtime.js?v=8.37';
+import { setSimpleStatusSnapshot } from './sync/simple/status-snapshot.js?v=8.37';
 import {
   readSimpleAuthorityCache,
   readSimpleProjectionCache,
@@ -228,6 +229,7 @@ async function completeInitialization(options = {}) {
           getState: () => state,
           applyState: nextState => setState(nextState),
           onStatus: status => {
+            setSimpleStatusSnapshot(status);
             const eventStatus = status.state === 'attention' ? 'error'
               : status.state === 'local' ? 'degraded'
                 : status.state;
