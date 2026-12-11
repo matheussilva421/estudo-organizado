@@ -86,6 +86,7 @@ O Worker candidato foi publicado com `keep_bindings: ['secret_text']`; a consult
 | Unit/integration final (`npx vitest run`) | 215 arquivos, 3.510 testes PASS |
 | E2E focado 10.83 | 4 PASS, 5 skips, 0 falhas |
 | Regressão tombstone nulo | 1/1 PASS; V1 falha e simple salva |
+| PWA dedicado (`SIMPLE_PWA_E2E=1`) | 2/2 PASS; shell, reload e offline |
 | E2E completo (primeira execução sem emuladores/Worker) | 207 PASS, 10 skips, 28 falhas ambientais |
 | E2E dos afetados com Emulator/Worker | 22 PASS; 8 falhas remanescentes em cenários offline/legado |
 | Rules/Emulator final | 56/56 PASS |

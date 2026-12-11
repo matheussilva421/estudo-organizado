@@ -10,7 +10,7 @@
 | ID | Resultado | Commit/ambiente | Evidência e limitação |
 |---|---|---|---|
 | A01 | PASS | 10.82 / produção | Login Google existente, boot sem novo consentimento e hidratação da conta. Cache frio em dispositivo novo: NOT_RUN. |
-| A02 | PASS | 10.82 / produção + E2E | Reload com Service Worker e assets `?v=10.82`; offline sintético já validado. Offline em dispositivo físico: NOT_RUN. |
+| A02 | PASS | 10.83 / PWA dedicado | Shell frio, reload e navegação offline na mesma release; 2/2 PASS. Dispositivo físico: NOT_RUN. |
 | A03 | PASS | 10.82 / E2E | Criação, edição, exclusão e segundo cliente no runtime simple; observação de leitura em produção. |
 | A04 | PASS | 10.82 / E2E | Reta Final A→delete→B e substituição de plano no runtime simple. Dados reais não foram mutados para teste. |
 | A05 | PASS | 10.82 / produção | Calendário e Ciclo renderizaram os 454 eventos migrados. |
@@ -25,7 +25,7 @@
 | A14 | PASS de contrato | Worker remoto | Snapshots content-addressed; 401 sem token; 204 em OPTIONS. Envio manual com token real: NOT_RUN. |
 | A15 | PASS sintético | Testes/Emulator | Envelope, parcial, legado, prévia e restauração isolada. Restauração real: NOT_RUN. |
 | A16 | PASS | Migração real | 863 documentos, 5 lotes, 0 divergências; origem preservada. |
-| A17 | PASS | 10.82 / produção | PWA recarregou e atualizou para 10.82 sem limpar dados. Profiling físico: NOT_RUN. |
+| A17 | PASS | 10.83 / produção + PWA | PWA dedicado 2/2 PASS; profiling físico: NOT_RUN. |
 | A18 | PASS pré-G4 / NOT_RUN produção | Runtime candidato | 10 min de ociosidade com zero writes, zero mutações de DOM e zero long tasks antes do corte; produção não repetida. |
 | A19 | PASS | Rules remotas + Emulator | Rules publicadas; controle `simple`; 56/56 testes de fence/segurança. |
 | A20 | PARTIAL | Produção | Main, push e deploy 10.83; reteste de escrita real e offline permanecem pendentes. |
