@@ -88,6 +88,7 @@ O Worker candidato foi publicado com `keep_bindings: ['secret_text']`; a consult
 ## 7. Dados legados e riscos residuais
 
 - A fila legada preservada no IndexedDB registra **6 operações pendentes** e **253 conflitos** (130 eventos, 120 blocos de Reta Final, 2 exclusões de eventos e 1 meta). Esses registros não foram apagados nem reaplicados automaticamente; o diagnóstico continua disponível para recuperação manual.
+- As 6 operações pendentes não são reaplicadas automaticamente. Alterações locais que ainda dependam delas podem não aparecer no estado ativo até a recuperação manual; os dados continuam preservados no IndexedDB e nos artefatos privados.
 - 389 eventos e 388 blocos marcados como deletados na origem não entram no estado ativo; envelopes e tombstones permanecem.
 - 114 colisões de slot de eventos foram remapeadas deterministicamente. Todos os 454 eventos foram preservados; a UI pode exibir eventos distintos que antes compartilhavam o mesmo slot.
 - O snapshot `snapshots/main` é de 23/11/2026 e não é a fonte atual.
