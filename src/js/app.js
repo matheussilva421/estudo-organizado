@@ -34,7 +34,7 @@ import {
 
 // ── Other module imports for orchestrator functions ──────────────────
 import { renderCurrentView } from './components.js?v=8.37';
-import { cacheLocalGenerationState, ensureDB, initDB, noteV1ChangeBaseline, saveStateToDB, saveTimeout, scheduleSave, setState, state } from './store.js?v=8.37';
+import { cacheLocalGenerationState, ensureDB, initDB, noteV1ChangeBaseline, saveStateToDB, saveTimeout, scheduleSave, setSimpleAuthorityActive, setState, state } from './store.js?v=8.37';
 import { initGoogleAPIs, updateDriveUI } from './drive-sync.js?v=8.37';
 import { esc } from './utils.js?v=8.37';
 import { initNotifications } from './notifications.js?v=8.37';
@@ -220,6 +220,7 @@ async function completeInitialization(options = {}) {
         console.error('Falha ao iniciar worker V1:', error);
       });
     } else if (authority === 'simple') {
+      setSimpleAuthorityActive(true);
       try {
         const services = (options.initFirebaseServices || initFirebaseServices)();
         const runtime = await startSimpleRuntime({
@@ -294,6 +295,7 @@ async function completeInitialization(options = {}) {
         }));
       }
     } else {
+      setSimpleAuthorityActive(false);
       document.dispatchEvent(new CustomEvent('app:primarySyncStatus', {
         detail: {
           mode: 'v1',

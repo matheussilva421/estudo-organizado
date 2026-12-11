@@ -97,8 +97,23 @@ export const LOCAL_STATE_LEGACY_KEY = 'main_state';
 // Saves diff against it so a stale tab cannot revert another tab's ACKed edit.
 let v1BaselineState = null;
 let v1BaselineScope = null;
+let simpleAuthorityActive = false;
+
+/** In simple mode the SDK owns writes; the legacy V1 outbox must stay idle. */
+export function setSimpleAuthorityActive(active) {
+  simpleAuthorityActive = active === true;
+}
+
+export function isSimpleAuthorityActive() {
+  return simpleAuthorityActive;
+}
+
+export function selectLocalCommitContext(activeContext, simpleActive = simpleAuthorityActive) {
+  return simpleActive ? null : activeContext;
+}
 
 export function noteV1ChangeBaseline(nextState) {
+  if (simpleAuthorityActive) return;
   const activeContext = getActiveV1Context();
   if (!activeContext || !nextState || typeof nextState !== 'object') {
     v1BaselineState = null;
@@ -598,7 +613,7 @@ export function saveStateToDB(
   const skipSyncEvent = options.skipSyncEvent === true;
   const emitUserSaveStatus = options.emitSaveStatus !== false && touchLocalBackup;
   if (emitUserSaveStatus) emitSaveStatus('saving');
-  if (isV1SyncEnabled() && !getActiveV1Context()) {
+  if (!simpleAuthorityActive && isV1SyncEnabled() && !getActiveV1Context()) {
     const error = new Error('V1 generation is not active');
     error.code = 'V1_GENERATION_NOT_ACTIVE';
     if (emitUserSaveStatus) {
@@ -639,7 +654,7 @@ export function saveStateToDB(
     _stateRef.config.localBackupAt = new Date().toISOString();
   }
 
-  const activeContext = getActiveV1Context();
+  const activeContext = selectLocalCommitContext(getActiveV1Context());
   const v1Stores = activeContext
     ? [V1_LOCAL_STATE_STORE, V1_SYNC_OUTBOX_STORE, V1_ENTITY_META_STORE,
       V1_SYNC_CONFLICT_STORE, V1_SYNC_META_STORE]
