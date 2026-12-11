@@ -56,5 +56,7 @@ describe('simple cutover authority classification', () => {
     expect(readAt).toBeGreaterThan(-1);
     expect(completeAt).toBeGreaterThan(readAt);
     expect(source).toMatch(/if \(authority === 'legacy'\) \{\s*void startV1Sync\(/);
+    expect(source).not.toContain("authority === 'simple' && isSyntheticRuntime()");
+    expect(source).toContain("else if (authority === 'simple')");
   });
 });

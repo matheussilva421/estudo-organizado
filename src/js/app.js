@@ -218,7 +218,7 @@ async function completeInitialization(options = {}) {
       }).catch((error) => {
         console.error('Falha ao iniciar worker V1:', error);
       });
-    } else if (authority === 'simple' && isSyntheticRuntime()) {
+    } else if (authority === 'simple') {
       try {
         const services = (options.initFirebaseServices || initFirebaseServices)();
         const runtime = await startSimpleRuntime({
@@ -262,11 +262,9 @@ async function completeInitialization(options = {}) {
               repository: runtime.repository,
               projection: () => runtime.projection,
             });
-            const cloudflareConfig = isSyntheticRuntime()
-              ? (globalThis.window?.__ESTUDO_SIMPLE_CLOUDFLARE__ ||
-                (state.config?.cfUrl && state.config?.cfToken
-                  ? { baseUrl: state.config.cfUrl, token: state.config.cfToken } : null))
-              : null;
+            const cloudflareConfig = globalThis.window?.__ESTUDO_SIMPLE_CLOUDFLARE__ ||
+              (state.config?.cfUrl && state.config?.cfToken
+                ? { baseUrl: state.config.cfUrl, token: state.config.cfToken } : null);
             if (cloudflareConfig) {
               const transport = createCloudflareHttpTransport({
                 baseUrl: cloudflareConfig.baseUrl, token: cloudflareConfig.token,
