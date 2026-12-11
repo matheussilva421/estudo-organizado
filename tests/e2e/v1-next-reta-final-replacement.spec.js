@@ -425,6 +425,8 @@ test('substitui A por B pela interface real e converge sem ressurreição', asyn
   const secondPlan = await localPlan(second.page);
   expect([...new Set(secondPlan.blocks)].sort()).toEqual([...bIds].sort());
 
+  await first.page.waitForTimeout(5_000);
+  await waitPendingZero(first.page, uid);
   const requests = [];
   first.page.on('request', request => requests.push(request.url()));
   const observationStart = requests.length;
