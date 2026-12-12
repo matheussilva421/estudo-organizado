@@ -1,12 +1,52 @@
 # G4 — Execução final da sincronização V1 simplificada
 
-**Data:** 11/12/2026  
+**Data:** 11/12/2026; atualização operacional em 12/12/2026  
 **Candidato autorizado:** `fb80914e9afed318bba2d7e14dbcfe1954f93239` — 10.79  
-**Produção final:** `1123c809` — 10.84  
-**Main remota:** código `1123c809`; testes `e840f13a`; documentação no mesmo `main`  
+**Produção final:** `1f863ab4` — 10.87 (12/12/2026)  
+**Main remota:** `1f863ab4` (código e testes)   
 **Baseline remota:** `3624b3254456417446cb9247aa75bf615a55baf736569bace49241ec6cd86c0a`  
 **Geração:** `v1_f4f9af2923d3b0da9599de32e1c897ae4ef46903`  
-**Classificação:** `V1_SIMPLIFIED_SYNC_TECHNICALLY_VERIFIED_EXTERNAL_VALIDATION_PENDING`
+**Classificação:** `V1_PRODUCTION_ACCEPTANCE_COMPLETE_WITH_EXTERNAL_LIMITATIONS`
+
+## 0. Encerramento operacional de 12/12/2026 — 10.87
+
+A produção passou a servir 10.87 (`1f863ab4`), com as correções 10.85 (adapters
+simple após projeção tardia), 10.86 (importação da Reta Final e fim do replay
+manual de rascunhos legados) e 10.87 (writer do plano a partir do estado local,
+remoção remota por IDs reais, bloqueio de mutação local sem runtime simple e
+rollback em falha de confirmação).
+
+A Reta Final antiga `rfplan_mx8wymixbw8ghxe` foi removida como planejamento
+ativo. O novo plano `rfplan_mxl1zuxtb0qg6ph` foi ativado com 106 blocos,
+10.600 minutos, 53 dias, de 14/12/2026 a 28/02/2027. A leitura direta do
+Firestore confirmou o novo `meta/planejamento` e os 106 blocos
+`rf_mxl1zuxs…`; os blocos antigos `rf_mx8wymiz…` não permaneceram na coleção
+ativa. Após reload e após o botão manual do Firestore, o plano novo continuou
+ativo.
+
+O confronto pré/pós registrou 232 eventos automáticos antigos removidos (todos
+sem tempo acumulado, sessão ou status `estudei`), 106 eventos automáticos novos,
+329 eventos ativos, 4 editais, 49 disciplinas, 1.825 assuntos e 5 tombstones.
+As sessões realizadas e os eventos independentes foram preservados. A
+equivalência semântica entre o arquivo v1 fornecido e o export v2 normalizado
+foi 106/106 blocos, 0 divergências.
+
+Backups privados: pré-operação `11E47383…` (1.846.300 bytes), pós-operação
+`88EC4D40…` (1.567.071 bytes) e export portátil da nova Reta Final
+`DC0F5F1E…`; arquivo novo `A381F690…` (73.370 bytes). Os backups não são
+incluídos no ZIP de revisão.
+
+Firestore manual: PASS. Cloudflare manual: NOT_RUN, pois URL/token não estão
+configurados no perfil; o Worker e as rotas permanecem preservados. O teste
+dedicado de PWA/offline em Chromium isolado passou 2/2 na 10.87; dispositivos
+físicos permanecem NOT_RUN. Suíte unitária final: 216 arquivos, 3.524 testes
+PASS.
+
+A observação de ociosidade em produção durou 10m05s (23:41:45–23:51:50 UTC).
+O tamanho do texto do DOM (13.489) e a contagem de nós (1.905) ficaram
+idênticos, o indicador permaneceu “Tudo sincronizado”, o plano novo continuou
+em 0/106 blocos/176,7h e não houve erro de console, rebuild visível, skeleton
+recorrente ou escrita acadêmica observável.
 
 ## 1. Resultado
 
@@ -109,9 +149,14 @@ Antes da primeira escrita simple, o rollback compatível consistia em voltar o c
 
 ## 9. Classificação e próximo passo
 
-`V1_SIMPLIFIED_SYNC_TECHNICALLY_VERIFIED_EXTERNAL_VALIDATION_PENDING`.
+`V1_PRODUCTION_ACCEPTANCE_COMPLETE_WITH_EXTERNAL_LIMITATIONS`.
 
-A migração, a publicação, o runtime simple, o PWA e os cenários offline/legado estão tecnicamente verificados. O reteste de escrita real no Chrome autenticado, a homologação Cloudflare com credencial real, a observação de ociosidade diretamente na produção e os dispositivos físicos permanecem externos e NOT_RUN. Não declarar release/freeze integral sem essa validação externa.
+A migração, a publicação, o runtime simple, o PWA, os cenários offline/legado,
+a escrita real de 12/12, o Firestore manual, a substituição da Reta Final e a
+ociosidade de 10 minutos estão verificados. A homologação Cloudflare com
+credencial real e os dispositivos físicos permanecem externos e NOT_RUN por
+ausência de token configurado e de aparelho conectado. O freeze permanece
+ativo; nenhuma nova rodada de otimização deve ser iniciada.
 
 O desenvolvimento ativo deve permanecer congelado; reabrir apenas por P0/P1, falha concreta de uso, risco de segurança ou consumo comprovadamente excessivo. Não iniciar nova rodada de otimizações.
 
