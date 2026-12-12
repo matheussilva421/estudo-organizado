@@ -3,7 +3,7 @@
 **Data:** 11/12/2026; atualização operacional em 12/12/2026  
 **Candidato autorizado:** `fb80914e9afed318bba2d7e14dbcfe1954f93239` — 10.79  
 **Produção final:** `1f863ab4` — 10.87 (12/12/2026)  
-**Main remota:** `1f863ab4` (código e testes)   
+**Main remota:** `8bf54067` (documentação); código de produção `1f863ab4`   
 **Baseline remota:** `3624b3254456417446cb9247aa75bf615a55baf736569bace49241ec6cd86c0a`  
 **Geração:** `v1_f4f9af2923d3b0da9599de32e1c897ae4ef46903`  
 **Classificação:** `V1_PRODUCTION_ACCEPTANCE_COMPLETE_WITH_EXTERNAL_LIMITATIONS`
