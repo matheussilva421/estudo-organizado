@@ -51,10 +51,6 @@ export function syncFirestoreNow({ session, repository, projection, timeoutMs = 
   let wait;
   try {
     wait = Promise.resolve().then(async () => {
-      const online = scope.online !== false && globalThis.navigator?.onLine !== false;
-      if (online && typeof repository.reapplyRecoveryDrafts === 'function') {
-        try { await repository.reapplyRecoveryDrafts(); } catch { /* drafts stay recoverable */ }
-      }
       return repository.confirmPending();
     });
   } catch (error) {
@@ -151,17 +147,9 @@ async function runAttempt({ session, repository, readProjection, scope, timeoutM
     return { state: 'attention', detail: 'Há uma falha de sincronização que precisa de atenção.' };
   }
   if (!completeness.complete || hasPending || newWriteStarted || completeness.source !== 'server') return pending();
-  if (typeof repository.listRecoveryDrafts === 'function') {
-    try {
-      const drafts = await repository.listRecoveryDrafts();
-      if (drafts.length > 0) {
-        return {
-          state: 'attention',
-          detail: `Há ${drafts.length} rascunho(s) recuperável(is) em conflito. Revise antes de continuar.`,
-        };
-      }
-    } catch { /* confirmation remains valid; drafts are best-effort feedback */ }
-  }
+  // Preserved recovery drafts are independent evidence. They are never
+  // replayed by this manual barrier and must not turn a confirmed server
+  // barrier into an error; conflicts remain available for explicit review.
   return { state: 'confirmed', detail: 'Dados atualizados na nuvem.' };
 }
 

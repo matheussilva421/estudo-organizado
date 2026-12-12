@@ -12,6 +12,7 @@ import { matchRetaFinalToEditais } from '../logic/reta-final-core.js';
 import { compareRetaFinalImport } from '../logic/reta-final-import-compare.js';
 import { validateRetaFinalPortable } from '../logic/reta-final-portable.js';
 import { validatePlanImport } from '../sync/simple/reta-final.js';
+import { runUserIntent } from '../sync/simple/action-bridge.js?v=8.37';
 import {
   appendRetaFinalDraftOperation,
   createRetaFinalDraft,
@@ -152,7 +153,10 @@ export function confirmRetaFinalImport(payload) {
   }
   try {
     if (window.EstudoApp) window.EstudoApp.importInProgress = true;
-    activateRetaFinal({ payload });
+    runUserIntent('rf-plan-import', () => {
+      activateRetaFinal({ payload });
+      return true;
+    });
   } catch (err) {
     showToast(err.message || 'Erro ao ativar a Reta Final.', 'error');
     return;

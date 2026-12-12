@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   app: { openModal: vi.fn(), closeModal: vi.fn(), showToast: vi.fn() },
   saveDraft: vi.fn(async (_db, draft) => draft),
   activate: vi.fn(),
+  runUserIntent: vi.fn((_action, operation) => operation()),
   invalidateDiscCache: vi.fn(),
   invalidateDashCaches: vi.fn(),
   renderCurrentView: vi.fn(),
@@ -44,6 +45,9 @@ vi.mock("../../src/js/utils.js?v=8.37", () => ({
 }));
 vi.mock("../../src/js/logic/reta-final.js", () => ({
   activateRetaFinal: mocks.activate,
+}));
+vi.mock("../../src/js/sync/simple/action-bridge.js?v=8.37", () => ({
+  runUserIntent: mocks.runUserIntent,
 }));
 
 function plan() {
@@ -192,6 +196,10 @@ describe("importação supervisionada da Reta Final ativa", () => {
     );
     document.getElementById("modal-prompt-save").onclick();
 
+    expect(mocks.runUserIntent).toHaveBeenCalledWith(
+      "rf-plan-import",
+      expect.any(Function),
+    );
     expect(mocks.activate).toHaveBeenCalledOnce();
     expect(mocks.activate).toHaveBeenCalledWith({ payload: legacy });
     expect(mocks.saveDraft).not.toHaveBeenCalled();

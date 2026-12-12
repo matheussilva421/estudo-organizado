@@ -23,6 +23,8 @@ function setup({ wait = () => Promise.resolve(), projection = {}, uid, generatio
     scope: { uid, generation },
     confirmPending: vi.fn(wait),
     getWriteRevision: () => writeRevision,
+    reapplyRecoveryDrafts: vi.fn(async () => []),
+    listRecoveryDrafts: vi.fn(async () => []),
     submit: vi.fn(),
     subscribe: vi.fn(),
   };
@@ -157,5 +159,30 @@ describe('manual Firestore confirmation for simple runtime', () => {
     expect(context.repository.submit).not.toHaveBeenCalled();
     expect(context.repository.subscribe).not.toHaveBeenCalled();
     expect(context.repository.confirmPending).toHaveBeenCalledTimes(1);
+  });
+
+  it('manual_confirm_does_not_reapply_legacy_recovery_drafts', async () => {
+    const context = setup();
+    await expect(syncFirestoreNow(context)).resolves.toMatchObject({ state: 'confirmed' });
+    expect(context.repository.reapplyRecoveryDrafts).not.toHaveBeenCalled();
+    expect(context.repository.confirmPending).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserved_legacy_drafts_do_not_block_confirmation', async () => {
+    const context = setup();
+    context.repository.listRecoveryDrafts.mockResolvedValue([
+      { intentId: 'legacy_1', command: { action: 'legacy-return' } },
+    ]);
+    await expect(syncFirestoreNow(context)).resolves.toMatchObject({ state: 'confirmed' });
+    expect(context.repository.reapplyRecoveryDrafts).not.toHaveBeenCalled();
+  });
+
+  it('preserved_simple_drafts_do_not_block_confirmation', async () => {
+    const context = setup();
+    context.repository.listRecoveryDrafts.mockResolvedValue([
+      { intentId: 'simple_1', command: { action: 'patch' } },
+    ]);
+    await expect(syncFirestoreNow(context)).resolves.toMatchObject({ state: 'confirmed' });
+    expect(context.repository.reapplyRecoveryDrafts).not.toHaveBeenCalled();
   });
 });
