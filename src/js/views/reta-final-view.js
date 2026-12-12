@@ -343,7 +343,7 @@ export function renderRetaFinal(el, plan = state.planejamento) {
                 ? '<button class="ciclo-kebab-item" role="menuitem" data-action="restaurar-planejamento-arquivado"><i class="fa fa-undo"></i> Restaurar planejamento anterior</button>'
                 : ''
             }
-            <button class="ciclo-kebab-item ciclo-kebab-item--danger" role="menuitem" data-action="remover-planejamento"><i class="fa fa-trash"></i> Remover planejamento</button>
+            <button class="ciclo-kebab-item ciclo-kebab-item--danger" role="menuitem" data-action="rf-plan-delete"><i class="fa fa-trash"></i> Remover planejamento</button>
           </div>
         </div>
       </div>

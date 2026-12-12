@@ -221,6 +221,7 @@ async function completeInitialization(options = {}) {
       });
     } else if (authority === 'simple') {
       setSimpleAuthorityActive(true);
+      if (window.EstudoApp) window.EstudoApp.simpleAuthorityActive = true;
       try {
         const services = (options.initFirebaseServices || initFirebaseServices)();
         let simpleRuntime = null;
@@ -304,6 +305,7 @@ async function completeInitialization(options = {}) {
       }
     } else {
       setSimpleAuthorityActive(false);
+      if (window.EstudoApp) window.EstudoApp.simpleAuthorityActive = false;
       document.dispatchEvent(new CustomEvent('app:primarySyncStatus', {
         detail: {
           mode: 'v1',
@@ -315,6 +317,7 @@ async function completeInitialization(options = {}) {
       }));
     }
   } else {
+    if (window.EstudoApp) window.EstudoApp.simpleAuthorityActive = false;
     initFirestoreSync();
   }
 
@@ -406,6 +409,7 @@ export function init(options = {}) {
     if (window.EstudoApp) {
       delete window.EstudoApp.simpleRuntime;
       window.EstudoApp.simpleAdaptersReady = false;
+      window.EstudoApp.simpleAuthorityActive = false;
     }
     setState({});
     boot = Promise.all([boot, saved]).then(() => {

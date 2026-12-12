@@ -9,6 +9,7 @@ describe('ui/actions/planejamento.js', () => {
   let storeModule;
   let componentsModule;
   let eventModals;
+  let submitPlan;
 
   beforeEach(async () => {
     vi.resetModules();
@@ -51,6 +52,8 @@ describe('ui/actions/planejamento.js', () => {
     storeModule = { scheduleSave: vi.fn(), state: { planejamento: { ativo: true } } };
     componentsModule = { renderCurrentView: vi.fn() };
     eventModals = { openEventDetail: vi.fn() };
+    submitPlan = vi.fn(async () => ({ status: 'confirmed' }));
+    delete window.EstudoApp;
 
     vi.doMock('../../src/js/ui/actions/dispatcher.js', () => ({ registerAction }));
     vi.doMock('../../src/js/planejamento-wizard.js?v=8.37', () => wizard);
@@ -60,6 +63,9 @@ describe('ui/actions/planejamento.js', () => {
     vi.doMock('../../src/js/store.js?v=8.37', () => storeModule);
     vi.doMock('../../src/js/components.js?v=8.37', () => componentsModule);
     vi.doMock('../../src/js/ui/event-modals.js?v=8.37', () => eventModals);
+    vi.doMock('../../src/js/sync/simple/reta-final-plan-command.js?v=8.37', () => ({
+      submitSimpleRetaFinalPlan: submitPlan,
+    }));
 
     await import('../../src/js/ui/actions/planejamento.js');
   });
@@ -95,6 +101,7 @@ describe('ui/actions/planejamento.js', () => {
     expect(calls).toContain('calculate-cycle-predictions');
     expect(calls).toContain('open-ciclo-history');
     expect(calls).toContain('remover-planejamento');
+    expect(calls).toContain('rf-plan-delete');
   });
 
   it('pw-select-tipo handler passes tipo', () => {
@@ -306,5 +313,70 @@ describe('ui/actions/planejamento.js', () => {
     expect(storeModule.scheduleSave).not.toHaveBeenCalled();
     expect(componentsModule.renderCurrentView).toHaveBeenCalled();
     expect(appModule.showToast).toHaveBeenCalledWith('Planejamento removido.', 'info');
+  });
+
+  it('rf-plan-delete confirms simple deletion before local removal', async () => {
+    storeModule.state.planejamento = {
+      ativo: true,
+      tipo: 'reta_final',
+      planId: 'plan-1',
+      retaFinal: { blocos: [] },
+    };
+    window.EstudoApp = { simpleAuthorityActive: true, simpleRuntime: { repository: {} } };
+
+    const handler = registerAction.mock.calls.find(c => c[0] === 'rf-plan-delete')[1];
+    handler({});
+    await appModule.showConfirm.mock.calls[0][1]();
+
+    expect(submitPlan).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'delete',
+    }));
+    expect(storeModule.state.planejamento).toMatchObject({ ativo: false, tipo: null });
+    expect(logicModule.resetCicloAndWipeEvents).toHaveBeenCalled();
+    expect(componentsModule.renderCurrentView).toHaveBeenCalled();
+  });
+
+  it('rf-plan-delete preserves local plan when simple deletion conflicts', async () => {
+    storeModule.state.planejamento = {
+      ativo: true,
+      tipo: 'reta_final',
+      planId: 'plan-1',
+      retaFinal: { blocos: [] },
+    };
+    submitPlan.mockResolvedValueOnce({ status: 'conflict', conflicts: [{ reason: 'same-field-edit' }] });
+    window.EstudoApp = { simpleAuthorityActive: true, simpleRuntime: { repository: {} } };
+
+    const handler = registerAction.mock.calls.find(c => c[0] === 'rf-plan-delete')[1];
+    handler({});
+    await appModule.showConfirm.mock.calls[0][1]();
+
+    expect(storeModule.state.planejamento).toMatchObject({ ativo: true, planId: 'plan-1' });
+    expect(logicModule.resetCicloAndWipeEvents).not.toHaveBeenCalled();
+    expect(appModule.showToast).toHaveBeenCalledWith(
+      'Não foi possível remover a Reta Final no Firestore.',
+      'error',
+    );
+  });
+
+  it('rf-plan-delete blocks local removal when simple authority has no runtime', async () => {
+    storeModule.state.planejamento = {
+      ativo: true,
+      tipo: 'reta_final',
+      planId: 'plan-1',
+      retaFinal: { blocos: [] },
+    };
+    window.EstudoApp = { simpleAuthorityActive: true };
+
+    const handler = registerAction.mock.calls.find(c => c[0] === 'rf-plan-delete')[1];
+    handler({});
+    const result = await appModule.showConfirm.mock.calls[0][1]();
+
+    expect(result).toBe(false);
+    expect(storeModule.state.planejamento).toMatchObject({ ativo: true, planId: 'plan-1' });
+    expect(logicModule.resetCicloAndWipeEvents).not.toHaveBeenCalled();
+    expect(appModule.showToast).toHaveBeenCalledWith(
+      'Sincronização simple ainda não está pronta. Recarregue e tente novamente.',
+      'error',
+    );
   });
 });

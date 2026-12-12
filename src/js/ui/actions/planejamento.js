@@ -42,6 +42,7 @@ import { showConfirm, showToast } from '../../app.js?v=8.37';
 import { state } from '../../store.js?v=8.37';
 import { renderCurrentView } from '../../components.js?v=8.37';
 import { openEventDetail } from '../../ui/event-modals.js?v=8.37';
+import { submitSimpleRetaFinalPlan } from '../../sync/simple/reta-final-plan-command.js?v=8.37';
 
 // Registrar ações do wizard
 registerAction('pw-select-tipo', (el) => pwSelectTipo(el.dataset.tipo));
@@ -135,25 +136,59 @@ registerAction('open-ciclo-history', (el) => {
   const seqId = el.dataset.seqId;
   if (seqId) openCicloHistory(seqId);
 });
-registerAction('remover-planejamento', () => {
-  const remove = () => {
-    if (!state) return;
-    state.planejamento = {
-      ativo: false,
-      tipo: null,
-      disciplinas: [],
-      relevancia: {},
-      horarios: {},
-      sequencia: [],
-    };
-    resetCicloAndWipeEvents();
-    renderCurrentView();
-    showToast('Planejamento removido.', 'info');
+function applyLocalPlanningRemoval() {
+  state.planejamento = {
+    ativo: false,
+    tipo: null,
+    disciplinas: [],
+    relevancia: {},
+    horarios: {},
+    sequencia: [],
   };
+  resetCicloAndWipeEvents();
+  renderCurrentView();
+  showToast('Planejamento removido.', 'info');
+}
+
+function confirmPlanningRemoval(remove) {
   showConfirm('Remover o planejamento atual?', remove, {
     danger: true,
     label: 'Remover',
     title: 'Remover planejamento',
+  });
+}
+
+registerAction('remover-planejamento', () => {
+  confirmPlanningRemoval(() => {
+    if (!state) return false;
+    applyLocalPlanningRemoval();
+    return true;
+  });
+});
+
+registerAction('rf-plan-delete', () => {
+  confirmPlanningRemoval(async () => {
+    if (!state) return false;
+    const plan = state.planejamento;
+    const simpleAuthority = globalThis.window?.EstudoApp?.simpleAuthorityActive === true;
+    const runtime = globalThis.window?.EstudoApp?.simpleRuntime;
+    if (simpleAuthority && !runtime?.repository) {
+      showToast('Sincronização simple ainda não está pronta. Recarregue e tente novamente.', 'error');
+      return false;
+    }
+    if (simpleAuthority && plan?.tipo === 'reta_final') {
+      const result = await submitSimpleRetaFinalPlan({ action: 'delete', runtime });
+      if (!['confirmed', 'noop'].includes(result.status)) {
+        showToast(
+          result.reason || result.detail || result.error?.message ||
+            'Não foi possível remover a Reta Final no Firestore.',
+          'error',
+        );
+        return false;
+      }
+    }
+    applyLocalPlanningRemoval();
+    return true;
   });
 });
 

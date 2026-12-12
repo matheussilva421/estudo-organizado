@@ -424,6 +424,11 @@ const ACTION_PREFIXES = [
   'remover-planejamento', 'restaurar-planejamento-arquivado', 'clear-ciclo-events',
 ];
 
+// Reta Final plan deletion uses the dedicated atomic plan command and must not
+// also be captured by the generic state-diff bridge.
+const CUSTOM_PLAN_ACTIONS = new Set(['rf-plan-delete']);
+
 export function isDomainAction(action) {
-  return typeof action === 'string' && ACTION_PREFIXES.some(prefix => action.startsWith(prefix));
+  return typeof action === 'string' && !CUSTOM_PLAN_ACTIONS.has(action) &&
+    ACTION_PREFIXES.some(prefix => action.startsWith(prefix));
 }

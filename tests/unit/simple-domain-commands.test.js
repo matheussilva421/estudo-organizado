@@ -6,7 +6,6 @@ import {
   createActionBridge,
   endAction,
   installActionBridgeForHarness,
-  runUserIntent,
 } from '../../src/js/sync/simple/action-bridge.js?v=8.37';
 import { invokeActionHandler, registerAction, setupActionDispatcher } from '../../src/js/ui/actions/dispatcher.js';
 
@@ -235,50 +234,6 @@ describe('simple domain commands', () => {
     dispose();
   });
 
-  it('reta_final_import_intent_submits_plan_writes_through_bridge', async () => {
-    const before = createBaseState();
-    let current = before;
-    const repository = repositoryDouble();
-    const bridge = createActionBridge({
-      scope,
-      getState: () => current,
-      getProjection: () => projectionFor(before),
-      repository,
-    });
-    const dispose = installActionBridgeForHarness(bridge);
-
-    runUserIntent('rf-plan-import', () => {
-      current = createBaseState({
-        planejamento: {
-          ativo: true,
-          tipo: 'reta_final',
-          planId: 'plan-imported',
-          schemaVersionRetaFinal: 2,
-          revision: 1,
-          retaFinal: {
-            nome: 'Reta Final importada',
-            dataFinal: '2027-02-28',
-            minutosPadrao: 100,
-            blocos: [{
-              id: 'rf-imported-1', discId: 'disc_1', topicos: [], minutos: 100,
-              ordem: 0, data: '2026-12-14', dataOriginal: '2026-12-14',
-              dataPlanejada: '2026-12-14', status: 'pendente', rolagens: 0,
-            }],
-          },
-        },
-      });
-      return true;
-    });
-    await new Promise(resolve => setTimeout(resolve, 0));
-    dispose();
-
-    expect(repository.submitted).toHaveLength(1);
-    expect(repository.submitted[0].writes).toEqual(expect.arrayContaining([
-      expect.objectContaining({ action: 'create', kind: 'retaFinalBlocos', docId: 'rf-imported-1' }),
-      expect.objectContaining({ action: 'patch', kind: 'meta', docId: 'planejamento' }),
-    ]));
-  });
-
   it('no_action_bridge_means_no_write', async () => {
     const before = createBaseState();
     const repository = repositoryDouble();
@@ -382,6 +337,7 @@ describe('simple domain commands', () => {
 describe('simple domain action allowlist', () => {
   it('captures planning and derived-event mutations introduced through real actions', () => {
     expect(isDomainAction('remover-planejamento')).toBe(true);
+    expect(isDomainAction('rf-plan-delete')).toBe(false);
     expect(isDomainAction('restaurar-planejamento-arquivado')).toBe(true);
     expect(isDomainAction('clear-ciclo-events')).toBe(true);
     expect(isDomainAction('rf-quick-mark')).toBe(true);

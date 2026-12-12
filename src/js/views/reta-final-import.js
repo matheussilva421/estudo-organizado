@@ -12,7 +12,7 @@ import { matchRetaFinalToEditais } from '../logic/reta-final-core.js';
 import { compareRetaFinalImport } from '../logic/reta-final-import-compare.js';
 import { validateRetaFinalPortable } from '../logic/reta-final-portable.js';
 import { validatePlanImport } from '../sync/simple/reta-final.js';
-import { runUserIntent } from '../sync/simple/action-bridge.js?v=8.37';
+import { submitSimpleRetaFinalPlan } from '../sync/simple/reta-final-plan-command.js?v=8.37';
 import {
   appendRetaFinalDraftOperation,
   createRetaFinalDraft,
@@ -131,7 +131,7 @@ export function openRetaFinalPreview(payload) {
   return true;
 }
 
-export function confirmRetaFinalImport(payload) {
+export async function confirmRetaFinalImport(payload) {
   const activeV2 = state.planejamento?.ativo && state.planejamento?.tipo === 'reta_final' &&
     state.planejamento?.schemaVersionRetaFinal === 2;
   if (payload?.versao === 2 && !activeV2) {
@@ -151,17 +151,57 @@ export function confirmRetaFinalImport(payload) {
     showToast('Importação bloqueada: existem referências ambíguas no arquivo.', 'error');
     return;
   }
+  const saveBtn = document.getElementById('modal-prompt-save');
+  if (saveBtn) saveBtn.disabled = true;
+  let previous = null;
   try {
     if (window.EstudoApp) window.EstudoApp.importInProgress = true;
-    runUserIntent('rf-plan-import', () => {
+    const simpleAuthority = window.EstudoApp?.simpleAuthorityActive === true;
+    const runtime = window.EstudoApp?.simpleRuntime;
+    if (simpleAuthority && !runtime?.repository) {
+      showToast('Sincronização simple ainda não está pronta. Recarregue e tente novamente.', 'error');
+      return false;
+    }
+    if (!simpleAuthority) {
       activateRetaFinal({ payload });
-      return true;
-    });
+    } else {
+      previous = {
+        planejamento: structuredClone(state.planejamento),
+        planejamentoArquivado: structuredClone(state.planejamentoArquivado),
+        editais: structuredClone(state.editais),
+        eventos: structuredClone(state.eventos),
+      };
+      activateRetaFinal({ payload });
+      const result = await submitSimpleRetaFinalPlan({
+        action: 'import', plan: state.planejamento, state, runtime,
+      });
+      if (!['confirmed', 'noop'].includes(result.status)) {
+        state.planejamento = previous.planejamento;
+        state.planejamentoArquivado = previous.planejamentoArquivado;
+        state.editais = previous.editais;
+        state.eventos = previous.eventos;
+        renderCurrentView();
+        showToast(
+          result.reason || result.detail || result.error?.message ||
+            'Não foi possível confirmar a nova Reta Final no Firestore.',
+          'error',
+        );
+        return false;
+      }
+    }
   } catch (err) {
+    if (previous) {
+      state.planejamento = previous.planejamento;
+      state.planejamentoArquivado = previous.planejamentoArquivado;
+      state.editais = previous.editais;
+      state.eventos = previous.eventos;
+      renderCurrentView();
+    }
     showToast(err.message || 'Erro ao ativar a Reta Final.', 'error');
     return;
   } finally {
     if (window.EstudoApp) window.EstudoApp.importInProgress = false;
+    if (saveBtn) saveBtn.disabled = false;
   }
   invalidateDiscCache();
   invalidateDashCaches();

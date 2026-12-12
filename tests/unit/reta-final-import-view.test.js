@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   app: { openModal: vi.fn(), closeModal: vi.fn(), showToast: vi.fn() },
   saveDraft: vi.fn(async (_db, draft) => draft),
   activate: vi.fn(),
-  runUserIntent: vi.fn((_action, operation) => operation()),
+  submitPlan: vi.fn(async () => ({ status: 'confirmed' })),
   invalidateDiscCache: vi.fn(),
   invalidateDashCaches: vi.fn(),
   renderCurrentView: vi.fn(),
@@ -46,8 +46,8 @@ vi.mock("../../src/js/utils.js?v=8.37", () => ({
 vi.mock("../../src/js/logic/reta-final.js", () => ({
   activateRetaFinal: mocks.activate,
 }));
-vi.mock("../../src/js/sync/simple/action-bridge.js?v=8.37", () => ({
-  runUserIntent: mocks.runUserIntent,
+vi.mock("../../src/js/sync/simple/reta-final-plan-command.js?v=8.37", () => ({
+  submitSimpleRetaFinalPlan: mocks.submitPlan,
 }));
 
 function plan() {
@@ -97,6 +97,7 @@ let view;
 beforeEach(async () => {
   vi.resetModules();
   vi.clearAllMocks();
+  delete window.EstudoApp;
   mocks.state.editais = [
     {
       id: "ed-1",
@@ -112,6 +113,9 @@ beforeEach(async () => {
   ];
   mocks.state.eventos = [{ id: "ev-1", status: "estudei", rfBlocoId: "rf-1" }];
   mocks.state.planejamento = plan();
+  mocks.activate.mockImplementation(() => {
+    mocks.state.planejamento = plan();
+  });
   document.body.innerHTML = `
     <div id="modal-prompt">
       <h2 id="modal-prompt-title"></h2>
@@ -175,7 +179,7 @@ describe("importação supervisionada da Reta Final ativa", () => {
     );
   });
 
-  it("keeps the legacy v1 initial-import route reaching activation", () => {
+  it("keeps the legacy v1 initial-import route reaching activation", async () => {
     mocks.state.planejamento = { ...plan(), ativo: false };
     const legacy = {
       versao: 1,
@@ -194,14 +198,87 @@ describe("importação supervisionada da Reta Final ativa", () => {
     expect(document.getElementById("modal-prompt-save").textContent).toBe(
       "Ativar Reta Final",
     );
-    document.getElementById("modal-prompt-save").onclick();
+    window.EstudoApp = { simpleAuthorityActive: true, simpleRuntime: { repository: {} } };
+    await document.getElementById("modal-prompt-save").onclick();
 
-    expect(mocks.runUserIntent).toHaveBeenCalledWith(
-      "rf-plan-import",
-      expect.any(Function),
-    );
+    expect(mocks.submitPlan).toHaveBeenCalledWith(expect.objectContaining({
+      action: "import",
+      state: mocks.state,
+    }));
     expect(mocks.activate).toHaveBeenCalledOnce();
     expect(mocks.activate).toHaveBeenCalledWith({ payload: legacy });
     expect(mocks.saveDraft).not.toHaveBeenCalled();
+    delete window.EstudoApp;
+  });
+
+  it("does not activate locally when the simple plan command conflicts", async () => {
+    mocks.state.planejamento = { ...plan(), ativo: false };
+    mocks.submitPlan.mockResolvedValueOnce({ status: "conflict", conflicts: [{ reason: "same-field-edit" }] });
+    const legacy = {
+      versao: 1,
+      nome: "Reta Final legada",
+      dataFinal: "2026-11-30",
+      minutosPadrao: 60,
+      dias: [{ data: "2026-10-21", blocos: [{ disciplina: "Direito Penal", topicos: ["Crimes"] }] }],
+    };
+
+    const previous = structuredClone(mocks.state.planejamento);
+    expect(view.openRetaFinalPreview(legacy)).toBe(true);
+    mocks.activate.mockImplementationOnce(() => {
+      mocks.state.planejamento = plan();
+      mocks.state.planejamentoArquivado = { plan: plan(), arquivadoEm: "2026-10-20T10:00:00.000Z" };
+      mocks.state.eventos = [{ id: "new-event" }];
+    });
+    window.EstudoApp = { simpleAuthorityActive: true, simpleRuntime: { repository: {} } };
+    await document.getElementById("modal-prompt-save").onclick();
+
+    expect(mocks.activate).toHaveBeenCalledOnce();
+    expect(mocks.state.planejamento).toEqual(previous);
+    expect(mocks.state.planejamentoArquivado).toBeUndefined();
+    expect(mocks.state.eventos).toEqual([{ id: "ev-1", status: "estudei", rfBlocoId: "rf-1" }]);
+    expect(mocks.app.showToast).toHaveBeenCalledWith(
+      "Não foi possível confirmar a nova Reta Final no Firestore.",
+      "error",
+    );
+    delete window.EstudoApp;
+  });
+
+  it("blocks local activation when simple authority has no runtime", async () => {
+    mocks.state.planejamento = { ...plan(), ativo: false };
+    const legacy = {
+      versao: 1,
+      nome: "Reta Final legada",
+      dataFinal: "2026-11-30",
+      minutosPadrao: 60,
+      dias: [{ data: "2026-10-21", blocos: [{ disciplina: "Direito Penal", topicos: ["Crimes"] }] }],
+    };
+
+    expect(view.openRetaFinalPreview(legacy)).toBe(true);
+    window.EstudoApp = { simpleAuthorityActive: true };
+    await document.getElementById("modal-prompt-save").onclick();
+
+    expect(mocks.activate).not.toHaveBeenCalled();
+    expect(mocks.app.showToast).toHaveBeenCalledWith(
+      "Sincronização simple ainda não está pronta. Recarregue e tente novamente.",
+      "error",
+    );
+    delete window.EstudoApp;
+  });
+
+  it("keeps legacy local activation when simple authority is inactive", async () => {
+    mocks.state.planejamento = { ...plan(), ativo: false };
+    const legacy = {
+      versao: 1,
+      nome: "Reta Final legada",
+      dataFinal: "2026-11-30",
+      minutosPadrao: 60,
+      dias: [{ data: "2026-10-21", blocos: [{ disciplina: "Direito Penal", topicos: ["Crimes"] }] }],
+    };
+
+    expect(view.openRetaFinalPreview(legacy)).toBe(true);
+    await document.getElementById("modal-prompt-save").onclick();
+
+    expect(mocks.activate).toHaveBeenCalledOnce();
+    expect(mocks.submitPlan).not.toHaveBeenCalled();
   });
 });
