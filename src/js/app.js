@@ -223,38 +223,11 @@ async function completeInitialization(options = {}) {
       setSimpleAuthorityActive(true);
       try {
         const services = (options.initFirebaseServices || initFirebaseServices)();
-        const runtime = await startSimpleRuntime({
-          services,
-          uid: options.v1Context.uid,
-          generationId: options.v1Context.generationId,
-          getState: () => state,
-          applyState: nextState => setState(nextState),
-          onStatus: status => {
-            setSimpleStatusSnapshot(status);
-            const eventStatus = status.state === 'attention' ? 'error'
-              : status.state === 'local' ? 'degraded'
-                : status.state;
-            document.dispatchEvent(new CustomEvent('app:primarySyncStatus', {
-              detail: {
-                mode: 'v1', status: eventStatus,
-                reason: status.detail || 'simple-runtime-status',
-                uid: options.v1Context.uid,
-                generationId: options.v1Context.generationId,
-              },
-            }));
-            document.dispatchEvent(new CustomEvent('app:simpleSyncStatus', {
-              detail: { ...status, ...options.v1Context },
-            }));
-          },
-          onError: error => console.error('Falha no runtime simple:', error),
-          baseline: options.v1Authority?.baseline || null,
-          authority,
-        });
-        runtime.ready.catch(error => {
-          console.warn('Runtime simple aguardando snapshots completos:', error.message);
-        });
-        if (window.EstudoApp) window.EstudoApp.simpleRuntime = runtime;
-        runtime.ready.then(() => {
+        let simpleRuntime = null;
+        let adaptersInstalled = false;
+        const installAdapters = runtime => {
+          if (!runtime || adaptersInstalled || runtime.completeness?.complete !== true) return;
+          adaptersInstalled = true;
           try {
             saveSimpleAuthorityCache({
               uid: options.v1Context.uid, generationId: options.v1Context.generationId,
@@ -282,9 +255,44 @@ async function completeInitialization(options = {}) {
             }
             if (window.EstudoApp) window.EstudoApp.simpleAdaptersReady = true;
           } catch (error) {
+            adaptersInstalled = false;
             console.error('Falha ao instalar adapters simple:', error);
           }
-        }).catch(() => {});
+        };
+        const runtime = await startSimpleRuntime({
+          services,
+          uid: options.v1Context.uid,
+          generationId: options.v1Context.generationId,
+          getState: () => state,
+          applyState: nextState => setState(nextState),
+          onStatus: status => {
+            setSimpleStatusSnapshot(status);
+            const eventStatus = status.state === 'attention' ? 'error'
+              : status.state === 'local' ? 'degraded'
+                : status.state;
+            document.dispatchEvent(new CustomEvent('app:primarySyncStatus', {
+              detail: {
+                mode: 'v1', status: eventStatus,
+                reason: status.detail || 'simple-runtime-status',
+                uid: options.v1Context.uid,
+                generationId: options.v1Context.generationId,
+              },
+            }));
+            document.dispatchEvent(new CustomEvent('app:simpleSyncStatus', {
+              detail: { ...status, ...options.v1Context },
+            }));
+            if (status.completeness?.complete === true) installAdapters(simpleRuntime);
+          },
+          onError: error => console.error('Falha no runtime simple:', error),
+          baseline: options.v1Authority?.baseline || null,
+          authority,
+        });
+        runtime.ready.catch(error => {
+          console.warn('Runtime simple aguardando snapshots completos:', error.message);
+        });
+        simpleRuntime = runtime;
+        if (window.EstudoApp) window.EstudoApp.simpleRuntime = runtime;
+        runtime.ready.then(() => installAdapters(runtime)).catch(() => {});
       } catch (error) {
         console.error('Falha ao iniciar runtime simple:', error);
         document.dispatchEvent(new CustomEvent('app:primarySyncStatus', {
