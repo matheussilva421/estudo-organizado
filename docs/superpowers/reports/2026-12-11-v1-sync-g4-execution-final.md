@@ -24,6 +24,10 @@ Firestore confirmou o novo `meta/planejamento` e os 106 blocos
 ativa. Após reload e após o botão manual do Firestore, o plano novo continuou
 ativo.
 
+No Calendário de produção, 12/12/2026 ficou sem eventos automáticos (os oito
+blocos antigos não estão mais lá), 14/12/2026 mostra dois eventos novos e
+7/12/2026 preserva os dois eventos estudados do histórico.
+
 O confronto pré/pós registrou 232 eventos automáticos antigos removidos (todos
 sem tempo acumulado, sessão ou status `estudei`), 106 eventos automáticos novos,
 329 eventos ativos, 4 editais, 49 disciplinas, 1.825 assuntos e 5 tombstones.
