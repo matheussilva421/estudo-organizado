@@ -59,6 +59,15 @@ afterEach(() => {
 });
 
 describe('service worker fetch routing', () => {
+  it('precaches the Reta Final plan module imported during startup', async () => {
+    await loadServiceWorker();
+    const install = { waitUntil: vi.fn() };
+    handlers.install(install);
+    await install.waitUntil.mock.calls[0][0];
+    const urls = shellCache.addAll.mock.calls[0][0].map(request => new URL(request.url).pathname);
+    expect(urls).toContain('/js/sync/simple/reta-final-plan-command.js');
+  });
+
   it('does not intercept the Firebase auth handler navigation', async () => {
     const onFetch = await loadServiceWorker();
     const evt = fakeEvent('/__/auth/handler?apiKey=abc', {

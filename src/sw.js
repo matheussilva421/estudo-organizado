@@ -1,4 +1,4 @@
-const APP_VERSION = '10.98';
+const APP_VERSION = '10.99';
 const CACHE_NAME = `estudo-organizado-v${APP_VERSION}`;
 
 const ASSET_PATHS = [
@@ -156,6 +156,7 @@ const ASSET_PATHS = [
   './js/sync/simple/repository.js',
   './js/sync/simple/runtime.js',
   './js/sync/simple/reta-final.js',
+  './js/sync/simple/reta-final-plan-command.js',
   './js/sync/simple/session.js',
   './js/sync/simple/status.js',
   './js/sync/simple/status-snapshot.js',
