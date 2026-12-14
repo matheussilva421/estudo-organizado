@@ -195,6 +195,22 @@ function recoveryEnvelope(recovery, pendingUnconfirmed) {
   return sanitize(structuredClone(source));
 }
 
+function normalizeMigratedDocumentIds(data) {
+  const normalized = { ...data, habitos: { ...data.habitos }, meta: { ...data.meta } };
+  const useLogicalId = (records, storedId, logicalId) => {
+    if (Object.hasOwn(records, logicalId)) throw new Error('Duplicate migrated document identity.');
+    records[logicalId] = records[storedId];
+    delete records[storedId];
+  };
+  if (Object.hasOwn(normalized.meta, '%24root')) useLogicalId(normalized.meta, '%24root', '$root');
+  for (const [storedId, habit] of Object.entries(normalized.habitos)) {
+    if (typeof habit?.category !== 'string' || habit.id == null) continue;
+    const logicalId = `${habit.category}:${habit.id}`;
+    if (storedId === encodeURIComponent(logicalId)) useLogicalId(normalized.habitos, storedId, logicalId);
+  }
+  return normalized;
+}
+
 function canonicalizeMigratedRecords(snapshot) {
   const records = structuredClone(snapshot);
   const root = records.meta?.$root;
@@ -235,8 +251,11 @@ export async function buildBackupEnvelope({ projection, recovery, scope, allowPa
       pendingKinds: [], errorKinds: [] };
   }
   const captured = projectionSnapshot(projection, evidence, allowPartial);
+  // The migrated namespace stores some document IDs URL-encoded. Rehydrate
+  // and compare their logical identities while keeping the captured evidence.
+  const projectionData = fromProjection ? normalizeMigratedDocumentIds(captured.data) : captured.data;
   const state = fromProjection
-    ? projectionToState({ ...projection, data: captured.data }, {}, { forBackup: true })
+    ? projectionToState({ ...projection, data: projectionData }, {}, { forBackup: true })
     : readRecoveryState(recovery);
   if (!state) throw new TypeError('A legacy JSON recovery state is required for export.');
   const data = sanitize(createExportableState(structuredClone(state)));
@@ -245,9 +264,9 @@ export async function buildBackupEnvelope({ projection, recovery, scope, allowPa
 
   let label = evidence.complete ? 'complete' : 'partial';
   const records = normalizeStateRecords(data, { includeAutomaticEvents: fromProjection });
-  if (fromProjection && !Object.hasOwn(captured.data.meta || {}, 'config') &&
+  if (fromProjection && !Object.hasOwn(projectionData.meta, 'config') &&
       Object.keys(records.meta.config || {}).length === 0) delete records.meta.config;
-  const expectedRecords = fromProjection ? canonicalizeMigratedRecords(captured.data) : captured.data;
+  const expectedRecords = fromProjection ? canonicalizeMigratedRecords(projectionData) : projectionData;
   if (evidence.complete && canonicalJson(expectedRecords) !== canonicalJson(records)) {
     if (!allowPartial) {
       throw new Error('Cannot build a complete backup: recovery state differs from the consistent projection snapshot.');

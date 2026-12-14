@@ -46,6 +46,42 @@ function fakeTransport(overrides = {}) {
 afterEach(() => vi.restoreAllMocks());
 
 describe('manual independent Cloudflare snapshots', () => {
+  it('preserves habits and root data stored under encoded Firestore IDs', async () => {
+    const habit = { id: 'habit-1', data: '2026-12-14' };
+    const archived = { id: 'archived-1', titulo: 'Sessão arquivada' };
+    const review = { id: 'review-1', data: '2026-12-14' };
+    const { scope, projection } = fixture(baseScope, createBaseState({
+      schemaVersion: 12, habitos: { questoes: [habit] }, arquivo: [archived], revisoes: [review],
+    }));
+    projection.data.habitos['questoes%3Ahabit-1'] = projection.data.habitos['questoes:habit-1'];
+    delete projection.data.habitos['questoes:habit-1'];
+    projection.data.meta['%24root'] = projection.data.meta.$root;
+    delete projection.data.meta.$root;
+
+    const transport = fakeTransport();
+    const result = await syncCloudflareNow({ scope, projection, transport, fromProjection: true });
+
+    expect(result.state).toBe('verified');
+    const { data } = transport.snapshots.get(result.backupId);
+    expect(data.habitos.questoes).toEqual([habit]);
+    expect(data.arquivo).toEqual([archived]);
+    expect(data.revisoes).toEqual([review]);
+    expect(projection.data.habitos).toHaveProperty('questoes%3Ahabit-1');
+    expect(projection.data.meta).toHaveProperty('%24root');
+  });
+
+  it('refuses conflicting encoded and plain document IDs before contacting Cloudflare', async () => {
+    const { scope, projection } = fixture();
+    projection.data.meta['%24root'] = { revisoes: [{ id: 'different' }], arquivo: [] };
+    const transport = fakeTransport();
+
+    const result = await syncCloudflareNow({ scope, projection, transport, fromProjection: true });
+
+    expect(result.state).toBe('blocked');
+    expect(transport.getSnapshot).not.toHaveBeenCalled();
+    expect(transport.putSnapshot).not.toHaveBeenCalled();
+  });
+
   it('preserves migrated automatic events in a backup built directly from the confirmed projection', async () => {
     const { scope, projection } = fixture();
     delete projection.data.meta.ciclo;
