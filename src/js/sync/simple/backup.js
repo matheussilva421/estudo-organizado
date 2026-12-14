@@ -195,6 +195,30 @@ function recoveryEnvelope(recovery, pendingUnconfirmed) {
   return sanitize(structuredClone(source));
 }
 
+function canonicalizeMigratedRecords(snapshot) {
+  const records = structuredClone(snapshot);
+  const root = records.meta?.$root;
+  const nullSlots = value => Array.isArray(value) && value.every(item => item === null);
+  if (isObject(root)) {
+    for (const key of ['editais', 'eventos', 'syncTombstones']) {
+      if (nullSlots(root[key])) delete root[key];
+    }
+    if (isObject(root.habitos) && Object.values(root.habitos).every(nullSlots)) delete root.habitos;
+    for (const key of ['config', 'ciclo', 'planejamento', 'cronoLivre', 'bancaRelevance']) {
+      if (root[key] === null && Object.hasOwn(records.meta, key)) delete root[key];
+    }
+    if (root.schemaVersion === 12) delete root.schemaVersion;
+  }
+  for (const [id, item] of Object.entries(records.tombstones || {})) {
+    if (item?.source !== undefined || String(item?.id) !== id) continue;
+    const [[key, normalized]] = Object.entries(normalizeStateRecords({ syncTombstones: [item] }).tombstones);
+    if (Object.hasOwn(records.tombstones, key)) throw new Error('Duplicate migrated tombstone identity.');
+    delete records.tombstones[id];
+    records.tombstones[key] = normalized;
+  }
+  return records;
+}
+
 /** Build a detached V12 JSON backup whose completeness is bound to a T04 projection snapshot. */
 export async function buildBackupEnvelope({ projection, recovery, scope, allowPartial = false,
   fromProjection = false } = {}) {
@@ -223,7 +247,8 @@ export async function buildBackupEnvelope({ projection, recovery, scope, allowPa
   const records = normalizeStateRecords(data, { includeAutomaticEvents: fromProjection });
   if (fromProjection && !Object.hasOwn(captured.data.meta || {}, 'config') &&
       Object.keys(records.meta.config || {}).length === 0) delete records.meta.config;
-  if (evidence.complete && canonicalJson(captured.data) !== canonicalJson(records)) {
+  const expectedRecords = fromProjection ? canonicalizeMigratedRecords(captured.data) : captured.data;
+  if (evidence.complete && canonicalJson(expectedRecords) !== canonicalJson(records)) {
     if (!allowPartial) {
       throw new Error('Cannot build a complete backup: recovery state differs from the consistent projection snapshot.');
     }
