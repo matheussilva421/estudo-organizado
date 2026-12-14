@@ -648,7 +648,7 @@ describe('simple document repository', () => {
         pendingPreconditions: [{ kind: 'eventos', docId: 'ev-off', paths: ['notas'], expected: { notas: 'n' } }],
       },
     });
-    const outcomes = await instance.reapplyRecoveryDrafts({ offlineOnly: true });
+    const outcomes = await instance.reapplyConditionalOfflineDrafts();
     expect(outcomes).toHaveLength(1);
     expect(outcomes[0]).toMatchObject({ status: 'confirmed' });
     expect(backend.documents.get(

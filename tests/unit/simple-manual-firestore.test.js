@@ -167,6 +167,17 @@ describe('manual Firestore confirmation for simple runtime', () => {
     expect(context.repository.confirmPending).toHaveBeenCalledTimes(1);
   });
 
+  it('uses the conditional recovery capability before confirming pending writes', async () => {
+    const context = setup();
+    context.repository.reapplyConditionalOfflineDrafts = vi.fn(async () => {
+      context.beginWrite();
+      return [{ status: 'confirmed' }];
+    });
+    await expect(syncFirestoreNow(context)).resolves.toMatchObject({ state: 'confirmed' });
+    expect(context.repository.reapplyConditionalOfflineDrafts).toHaveBeenCalledOnce();
+    expect(context.repository.confirmPending).toHaveBeenCalledOnce();
+  });
+
   it('preserved_legacy_drafts_do_not_block_confirmation', async () => {
     const context = setup();
     context.repository.listRecoveryDrafts.mockResolvedValue([

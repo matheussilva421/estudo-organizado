@@ -110,6 +110,7 @@ function hasMaterialConflict(source) {
   return conflicts.some(conflict => !['offline-baseline', 'projection-incomplete']
     .includes(conflict?.reason));
 }
+// Keep this export for clients still loading the 11.00 manual sync module.
 export function isConditionalOfflineDraft(draft) {
   const source = draft?.command;
   const pending = source?.recoveryDraft;
@@ -339,6 +340,9 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
     },
     async listRecoveryDrafts() {
       return recovery.listRecoveryDrafts({ uid: scope.uid, generation: scope.generation });
+    },
+    async reapplyConditionalOfflineDrafts(options = {}) {
+      return this.reapplyRecoveryDrafts({ ...options, offlineOnly: true });
     },
     async reapplyRecoveryDrafts({ offlineOnly = false, canContinue = () => true } = {}) {
       const drafts = await recovery.listRecoveryDrafts({ uid: scope.uid, generation: scope.generation });

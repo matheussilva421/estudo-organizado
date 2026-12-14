@@ -1,6 +1,5 @@
 import { getCompleteness } from './projection.js';
 import { deriveSimpleStatus } from './status.js';
-import { isConditionalOfflineDraft } from './repository.js';
 
 const inFlight = new Map();
 
@@ -52,21 +51,18 @@ export function syncFirestoreNow({ session, repository, projection, timeoutMs = 
   let wait;
   try {
     wait = Promise.resolve().then(async () => {
-      if (scope.online && repository.listRecoveryDrafts && repository.reapplyRecoveryDrafts) {
-        const drafts = await repository.listRecoveryDrafts();
+      if (scope.online && repository.reapplyConditionalOfflineDrafts) {
         const canContinue = () => {
           const current = currentScope(session);
           return current?.uid === scope.uid && current.generation === scope.generation &&
             current.epoch === scope.epoch && current.online && !signal?.aborted;
         };
         if (!canContinue()) return { status: 'pending' };
-        if (drafts.some(isConditionalOfflineDraft)) {
-          const outcomes = await repository.reapplyRecoveryDrafts({ offlineOnly: true, canContinue });
-          if (!canContinue()) return { status: 'pending' };
-          const failed = outcomes.find(outcome => outcome.status !== 'confirmed');
-          if (failed) return failed;
-          writeRevision = repository.getWriteRevision?.();
-        }
+        const outcomes = await repository.reapplyConditionalOfflineDrafts({ canContinue });
+        if (!canContinue()) return { status: 'pending' };
+        const failed = outcomes.find(outcome => outcome.status !== 'confirmed');
+        if (failed) return failed;
+        if (outcomes.length) writeRevision = repository.getWriteRevision?.();
       }
       return repository.confirmPending();
     });
