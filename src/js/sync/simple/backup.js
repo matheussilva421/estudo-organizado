@@ -1,7 +1,7 @@
 import { validateBackupPayload, previewRestoreImpact } from '../../backup-restore.js';
 import { createExportableState } from '../../store/export-state.js';
 import { normalizeStateRecords } from './domain-commands.js';
-import { captureConsistentState, getCompleteness } from './projection.js';
+import { captureConsistentState, getCompleteness, projectionToState } from './projection.js';
 import { sha256Utf8 } from '../v1-next/sha256.js';
 
 const FORMAT = 'estudo-organizado.backup';
@@ -196,7 +196,8 @@ function recoveryEnvelope(recovery, pendingUnconfirmed) {
 }
 
 /** Build a detached V12 JSON backup whose completeness is bound to a T04 projection snapshot. */
-export async function buildBackupEnvelope({ projection, recovery, scope, allowPartial = false } = {}) {
+export async function buildBackupEnvelope({ projection, recovery, scope, allowPartial = false,
+  fromProjection = false } = {}) {
   if (typeof scope?.uid !== 'string' || !scope.uid ||
     typeof scope?.generation !== 'string' || !scope.generation ||
     scope.uid !== projection?.scope?.uid || scope.generation !== projection?.scope?.generation) {
@@ -210,15 +211,19 @@ export async function buildBackupEnvelope({ projection, recovery, scope, allowPa
       pendingKinds: [], errorKinds: [] };
   }
   const captured = projectionSnapshot(projection, evidence, allowPartial);
-  const state = readRecoveryState(recovery);
+  const state = fromProjection
+    ? projectionToState({ ...projection, data: captured.data }, {}, { forBackup: true })
+    : readRecoveryState(recovery);
   if (!state) throw new TypeError('A legacy JSON recovery state is required for export.');
   const data = sanitize(createExportableState(structuredClone(state)));
   const validation = validateBackupPayload(data);
   if (!validation.ok) throw new TypeError('Recovery state is not a valid legacy JSON backup.');
 
   let label = evidence.complete ? 'complete' : 'partial';
-  if (evidence.complete && canonicalJson(captured.data) !==
-    canonicalJson(normalizeStateRecords(data))) {
+  const records = normalizeStateRecords(data, { includeAutomaticEvents: fromProjection });
+  if (fromProjection && !Object.hasOwn(captured.data.meta || {}, 'config') &&
+      Object.keys(records.meta.config || {}).length === 0) delete records.meta.config;
+  if (evidence.complete && canonicalJson(captured.data) !== canonicalJson(records)) {
     if (!allowPartial) {
       throw new Error('Cannot build a complete backup: recovery state differs from the consistent projection snapshot.');
     }

@@ -286,7 +286,7 @@ function valuesOf(projection, kind) {
 }
 
 /** Rehydrate the nested V1 state consumed by existing views from simple records. */
-export function projectionToState(projection, localState = {}, { today } = {}) {
+export function projectionToState(projection, localState = {}, { today, forBackup = false } = {}) {
   if (!projection || !projection.scope || !projection.data) {
     throw new TypeError('Projection state adaptation requires a projection.');
   }
@@ -407,9 +407,34 @@ export function projectionToState(projection, localState = {}, { today } = {}) {
     const tombstones = valuesOf(projection, 'tombstones');
     next.syncTombstones = tombstones;
   }
+  if (forBackup) {
+    const meta = projection.data.meta || {};
+    for (const key of ['config', 'ciclo', 'planejamento', 'cronoLivre', 'bancaRelevance']) {
+      if (!hasOwn(meta, key)) delete next[key];
+      else if (meta[key] === null) next[key] = null;
+    }
+    for (const key of ['arquivo', 'revisoes']) {
+      if (!hasOwn(meta.$root || {}, key)) delete next[key];
+    }
+    if (!hasOwn(meta.$root || {}, 'planejamentoArquivado') && !meta.planejamentoArquivado) {
+      delete next.planejamentoArquivado;
+    }
+    const tombstones = next.syncTombstones || [];
+    const configTombstones = tombstones.filter(item => item.source === 'config');
+    if (Array.isArray(next.config?.entityTombstones)) {
+      const missingSlots = Math.max(0, next.config.entityTombstones.length - configTombstones.length);
+      next.config.entityTombstones = [...configTombstones, ...Array(missingSlots).fill(null)];
+    } else if (next.config?.entityTombstones) {
+      next.config.entityTombstones = {
+        ...next.config.entityTombstones,
+        ...Object.fromEntries(configTombstones.map(({ key, ...item }) => [key, item])),
+      };
+    }
+    next.syncTombstones = tombstones.filter(item => item.source !== 'config');
+  }
   // Migrated event documents may still contain automatic blocks from older
   // plans. Rebuild only once the plan, its blocks and the event history are known.
-  if (agendaKnown && next.planejamento?.tipo === 'reta_final') {
+  if (!forBackup && agendaKnown && next.planejamento?.tipo === 'reta_final') {
     reconcileRetaFinalAgenda(next, { today: today ?? todayStr(), makeId: uid });
   }
   next.schemaVersion = next.schemaVersion || 12;

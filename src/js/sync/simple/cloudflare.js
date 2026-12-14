@@ -157,7 +157,7 @@ function callTransport(transport, method, args, { signal, deadline }) {
   });
 }
 
-async function uploadSnapshot({ scope, projection, recovery, transport, signal, timeoutMs }) {
+async function uploadSnapshot({ scope, projection, recovery, transport, signal, timeoutMs, fromProjection }) {
   const snapshotScope = normalizeScope(scope);
   if (!snapshotScope || projection?.scope?.uid !== snapshotScope.uid ||
     projection?.scope?.generation !== snapshotScope.generation) {
@@ -170,9 +170,12 @@ async function uploadSnapshot({ scope, projection, recovery, transport, signal, 
 
   let envelope;
   try {
-    envelope = await buildBackupEnvelope({ projection, recovery, scope: snapshotScope });
-  } catch {
-    return result('blocked', `A cópia completa não foi comprovada; cache parcial ou desconhecido foi recusado.${LOCAL_BACKUP_HINT}`);
+    envelope = await buildBackupEnvelope({ projection, recovery, scope: snapshotScope, fromProjection });
+  } catch (error) {
+    const detail = error?.message === 'Cannot build a complete backup: projection completeness is unproven.'
+      ? 'A cópia completa não foi comprovada; cache parcial ou desconhecido foi recusado.'
+      : 'Os dados confirmados não puderam ser convertidos em uma cópia completa.';
+    return result('blocked', `${detail}${LOCAL_BACKUP_HINT}`);
   }
   const envelopeValidation = validateBackupEnvelope(envelope, { expectedScope: snapshotScope });
   if (!envelopeValidation.ok || envelopeValidation.completeness?.complete !== true) {
@@ -228,15 +231,16 @@ async function uploadSnapshot({ scope, projection, recovery, transport, signal, 
 }
 
 /** Upload only a complete T09 envelope through a transport that promises immutable snapshots. */
-export function syncCloudflareNow({ scope, projection, recovery, transport, signal, timeoutMs = 15_000 } = {}) {
+export function syncCloudflareNow({ scope, projection, recovery, transport, signal, timeoutMs = 15_000,
+  fromProjection = false } = {}) {
   const normalized = normalizeScope(scope);
   if (!normalized) return Promise.resolve(result('blocked', `Sessão sem escopo válido.${LOCAL_BACKUP_HINT}`));
   const scopeId = scopeKey(normalized);
-  const key = `${scopeId}\u0000${snapshotSignature(projection, recovery)}`;
+  const key = `${scopeId}\u0000${fromProjection}\u0000${snapshotSignature(projection, recovery)}`;
   if (inFlight.has(key)) return inFlight.get(key);
   const previous = tails.get(scopeId) || Promise.resolve();
   const promise = previous.catch(() => {}).then(() =>
-    uploadSnapshot({ scope: normalized, projection, recovery, transport, signal, timeoutMs }))
+    uploadSnapshot({ scope: normalized, projection, recovery, transport, signal, timeoutMs, fromProjection }))
     .catch(error => failureResult(error, false))
   ;
   inFlight.set(key, promise);

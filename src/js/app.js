@@ -258,7 +258,7 @@ async function completeInitialization(options = {}) {
               installSimpleManualCloudflare({
                 session: runtime.session,
                 projection: () => runtime.projection,
-                recovery: () => runtime.toState(state),
+                fromProjection: true,
                 transport,
               });
             }
