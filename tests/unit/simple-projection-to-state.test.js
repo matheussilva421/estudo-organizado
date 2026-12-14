@@ -128,6 +128,9 @@ describe('projectionToState', () => {
     });
     const local = { eventos: [{ ...stale, id: 'old-local', rfBlocoId: 'old-block4' }] };
     const adapted = projectionToState(projection, local, { today });
+    const partial = { ...projection, serverSeen: { ...projection.serverSeen, meta: false } };
+    const duringHydration = projectionToState(partial, adapted, { today });
+    expect(duringHydration.eventos.map(event => event.id)).toEqual(adapted.eventos.map(event => event.id));
 
     expect(adapted.eventos.map(event => event.rfBlocoId || event.id)).toEqual(['manual', 'old-block3', 'current']);
     expect(adapted.eventos[2]).toMatchObject({ titulo: 'Estudar Português', notas: block.notas, data: today });

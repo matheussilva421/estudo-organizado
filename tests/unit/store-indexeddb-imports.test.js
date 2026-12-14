@@ -331,6 +331,23 @@ describe('store/indexeddb.js - falhas durante unload', () => {
       process.off('unhandledRejection', listener);
     }
   });
+
+  it('ignora a fila legada ao sair com autoridade simple e sem salvamento local agendado', async () => {
+    const legacy = await import('../../src/js/sync/v1-next/status.js');
+    const snapshot = vi.spyOn(legacy, 'getV1SyncStatusSnapshot').mockReturnValue({ pendingCount: 6 });
+    try {
+      const handler = getWindowHandler('beforeunload');
+      const event = { preventDefault: vi.fn() };
+      handler(event);
+      expect(event.preventDefault).toHaveBeenCalledTimes(1);
+
+      indexeddb.setSimpleAuthorityActive(true);
+      handler(event);
+      expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    } finally {
+      snapshot.mockRestore();
+    }
+  });
 });
 
 describe('store/indexeddb.js - Data pipeline functions work end-to-end', () => {

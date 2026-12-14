@@ -473,7 +473,8 @@ window.addEventListener('pagehide', () => {
 });
 
 window.addEventListener('beforeunload', (e) => {
-  const v1Pending = shouldWarnV1BeforeUnload(getV1SyncStatusSnapshot());
+  // Simple persists its Firestore queue independently of the retired V1 outbox.
+  const v1Pending = !simpleAuthorityActive && shouldWarnV1BeforeUnload(getV1SyncStatusSnapshot());
   const localSavePending = saveTimeout !== null;
   if (localSavePending) {
     // Emergency sync save via localStorage (IndexedDB is async and may not complete)
