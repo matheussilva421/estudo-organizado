@@ -60,8 +60,11 @@ test('saves automatic Reta Final sessions to Firestore before reload', async ({ 
     savedIds.push(id);
   }
   await page.reload();
-  await expect.poll(() => page.evaluate(ids => ids.map(id =>
-    window.state?.eventos?.find(e => e.id === id)?.status), savedIds)).toEqual(['estudei', 'estudei']);
+  await expect.poll(() => page.evaluate(ids => ({
+    source: window.EstudoApp?.simpleRuntime?.completeness?.source,
+    projected: ids.map(id => window.EstudoApp?.simpleRuntime?.projection?.data?.eventos?.[id]?.status),
+    rendered: ids.map(id => window.state?.eventos?.find(e => e.id === id)?.status),
+  }), savedIds)).toEqual({ source: 'server', projected: ['estudei', 'estudei'], rendered: ['estudei', 'estudei'] });
 });
 
 test('A08/A09: records a timed session through the simple UI and reconciles offline, stats, history and clients', async ({ browser }) => {
