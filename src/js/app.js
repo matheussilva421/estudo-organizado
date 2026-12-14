@@ -265,7 +265,22 @@ async function completeInitialization(options = {}) {
           uid: options.v1Context.uid,
           generationId: options.v1Context.generationId,
           getState: () => state,
-          applyState: nextState => setState(nextState),
+          applyState: nextState => {
+            const previousEvents = state.eventos;
+            setState(nextState);
+            if (state.planejamento?.tipo !== 'reta_final') return;
+            const agendaChanged = previousEvents.length !== state.eventos.length ||
+              previousEvents.some((event, index) => {
+                const next = state.eventos[index];
+                return event.id !== next.id || event.data !== next.data ||
+                  event.titulo !== next.titulo || event.status !== next.status;
+              });
+            if (!agendaChanged) return;
+            document.dispatchEvent(new Event('app:updateBadges'));
+            if (currentView === 'med' || currentView === 'calendar') {
+              renderCurrentView({ background: true });
+            }
+          },
           onStatus: status => {
             setSimpleStatusSnapshot(status);
             const eventStatus = status.state === 'attention' ? 'error'

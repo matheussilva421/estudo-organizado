@@ -14,7 +14,7 @@ function isCivilDate(value) {
   return year > 0 && month >= 1 && month <= 12 && day >= 1 && day <= days[month - 1];
 }
 
-function isPreservedEvent(event) {
+export function isPreservedEvent(event) {
   return (
     event?.status === 'estudei' ||
     Number(event?.tempoAcumulado) > 0 ||
@@ -22,7 +22,7 @@ function isPreservedEvent(event) {
   );
 }
 
-function importedNotesFields(block) {
+export function importedNotesFields(block) {
   return typeof block?.notas === 'string'
     ? { notas: block.notas, rfNotasAutomaticas: block.notas }
     : {};

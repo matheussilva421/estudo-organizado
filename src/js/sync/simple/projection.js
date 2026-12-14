@@ -1,3 +1,6 @@
+import { reconcileRetaFinalAgenda } from '../../logic/reta-final-agenda.js';
+import { todayStr, uid } from '../../utils.js?v=8.37';
+
 const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const DOMAIN_KINDS = new Set(['editais', 'disciplinas', 'eventos', 'habitos', 'retaFinalBlocos', 'meta', 'tombstones']);
 
@@ -283,7 +286,7 @@ function valuesOf(projection, kind) {
 }
 
 /** Rehydrate the nested V1 state consumed by existing views from simple records. */
-export function projectionToState(projection, localState = {}) {
+export function projectionToState(projection, localState = {}, { today } = {}) {
   if (!projection || !projection.scope || !projection.data) {
     throw new TypeError('Projection state adaptation requires a projection.');
   }
@@ -397,6 +400,13 @@ export function projectionToState(projection, localState = {}) {
   if (known('tombstones')) {
     const tombstones = valuesOf(projection, 'tombstones');
     next.syncTombstones = tombstones;
+  }
+  // Migrated event documents may still contain automatic blocks from older
+  // plans. Rebuild only once the plan, its blocks and the event history are known.
+  if (next.planejamento?.tipo === 'reta_final' &&
+      known('meta') && known('retaFinalBlocos') && known('eventos') &&
+      known('editais') && known('disciplinas')) {
+    reconcileRetaFinalAgenda(next, { today: today ?? todayStr(), makeId: uid });
   }
   next.schemaVersion = next.schemaVersion || 12;
   return next;

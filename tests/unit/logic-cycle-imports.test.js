@@ -184,12 +184,20 @@ describe('No cross-imports (circular dependency prevention)', () => {
     const imports = [...source.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
     // session-topics.js é puro (zero imports — guardado abaixo): o quick-mark
     // reusa applyTopicosToEvent/buildTopicosFromRetaFinalBloco sem criar ciclo.
-    // Schema, schedule, eventos e catalog também são puros (guardados acima).
+    // A agenda compõe somente módulos de domínio, sem depender do store.
     for (const spec of imports) {
       expect(spec).toMatch(
-        /(store\.js|utils\.js|reta-final-core\.js|reta-final-id\.js|reta-final-schema\.js|reta-final-schedule\.js|reta-final-events\.js|reta-final-catalog\.js|registro-sessao\/session-topics\.js)(\?v=[\d.]+)?$/
+        /(store\.js|utils\.js|reta-final-core\.js|reta-final-id\.js|reta-final-schema\.js|reta-final-schedule\.js|reta-final-events\.js|reta-final-agenda\.js|reta-final-catalog\.js|registro-sessao\/session-topics\.js)(\?v=[\d.]+)?$/
       );
     }
+  });
+
+  it('reta-final-agenda.js depends only on the Reta Final domain', () => {
+    const source = read('src/js/logic/reta-final-agenda.js');
+    const imports = [...source.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
+    expect(imports.sort()).toEqual([
+      './reta-final-core.js', './reta-final-events.js', './reta-final-id.js', './reta-final-schedule.js',
+    ]);
   });
 
   it('session-topics.js is pure (no imports at all)', () => {
