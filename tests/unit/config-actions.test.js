@@ -260,6 +260,49 @@ describe('ui/actions/config.js', () => {
     }
   });
 
+  it('routes the header sync button to the simple Firestore adapter under V1', async () => {
+    window.__ESTUDO_V1_SYNC_TEST__ = { enabled: true };
+    const manual = await import('../../src/js/sync/manual-sync.js?v=8.37');
+    const result = { state: 'confirmed', detail: 'Dados atualizados na nuvem' };
+    const sync = vi.spyOn(manual, 'syncFirestoreManually').mockResolvedValue(result);
+    try {
+      const handler = registerAction.mock.calls.find(([name]) => name === 'sync-now')[1];
+      expect(await handler()).toEqual(result);
+      expect(sync).toHaveBeenCalledOnce();
+      expect(firestoreSync.syncFirestoreNow).not.toHaveBeenCalled();
+    } finally {
+      sync.mockRestore();
+      delete window.__ESTUDO_V1_SYNC_TEST__;
+    }
+  });
+
+  it('explains why Cloudflare cannot be activated with empty fields', async () => {
+    document.body.innerHTML = '<input id="config-cf-url"><input id="config-cf-token">';
+    const handler = registerAction.mock.calls.find(([name]) => name === 'reload-app')[1];
+    expect(await handler()).toBe(false);
+    expect(appModule.showToast).toHaveBeenCalledWith(expect.stringMatching(/URL.*token/i), 'error');
+    document.body.innerHTML = '';
+  });
+
+  it('saves Cloudflare for the active account and reports a failed local write', async () => {
+    document.body.innerHTML = '<input id="config-cf-url" value="https://worker.example/"><input id="config-cf-token" value="demo-token">';
+    window.EstudoApp = { simpleRuntime: { session: { scope: { uid: 'test-user' } } } };
+    const credentials = await import('../../src/js/credentials.js?v=8.37');
+    const save = vi.spyOn(credentials, 'setCredential').mockRejectedValue(new Error('local failure'));
+    try {
+      const handler = registerAction.mock.calls.find(([name]) => name === 'reload-app')[1];
+      expect(await handler()).toBe(false);
+      expect(save).toHaveBeenCalledWith('simple-cloudflare:test-user', {
+        baseUrl: 'https://worker.example/', token: 'demo-token',
+      });
+      expect(appModule.showToast).toHaveBeenCalledWith(expect.stringMatching(/salvar.*Cloudflare/i), 'error');
+    } finally {
+      save.mockRestore();
+      delete window.EstudoApp;
+      document.body.innerHTML = '';
+    }
+  });
+
   it('firestore-pull-remote shows confirmation', () => {
     const handler = registerAction.mock.calls.find((c) => c[0] === 'firestore-pull-remote')[1];
     handler({});

@@ -76,6 +76,7 @@ import {
   installSimpleManualFirestore,
 } from './sync/manual-sync.js?v=8.37';
 import { createCloudflareHttpTransport } from './sync/simple/cloudflare.js?v=8.37';
+import { getCredential } from './credentials.js?v=8.37';
 import {
   collection,
   doc,
@@ -224,6 +225,12 @@ async function completeInitialization(options = {}) {
       if (window.EstudoApp) window.EstudoApp.simpleAuthorityActive = true;
       try {
         const services = (options.initFirebaseServices || initFirebaseServices)();
+        const localCloudflare = await getCredential(`simple-cloudflare:${options.v1Context.uid}`)
+          .catch(() => null);
+        if (localCloudflare) {
+          state.config.cfUrl = localCloudflare.baseUrl;
+          state.config.cfToken = localCloudflare.token;
+        }
         let simpleRuntime = null;
         let adaptersInstalled = false;
         const installAdapters = runtime => {
@@ -241,6 +248,7 @@ async function completeInitialization(options = {}) {
               projection: () => runtime.projection,
             });
             const cloudflareConfig = globalThis.window?.__ESTUDO_SIMPLE_CLOUDFLARE__ ||
+              localCloudflare ||
               (state.config?.cfUrl && state.config?.cfToken
                 ? { baseUrl: state.config.cfUrl, token: state.config.cfToken } : null);
             if (cloudflareConfig) {

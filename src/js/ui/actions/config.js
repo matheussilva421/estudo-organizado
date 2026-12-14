@@ -20,6 +20,7 @@ import {
   driveDisconnect,
 } from '../../views/config-view.js?v=8.37';
 import { scheduleSave, state } from '../../store.js?v=8.37';
+import { setCredential } from '../../credentials.js?v=8.37';
 import { showToast, showConfirm } from '../../app.js?v=8.37';
 import { renderCurrentView } from '../../components.js?v=8.37';
 import {
@@ -151,16 +152,20 @@ registerAction('firestore-sign-out', firestoreSignOut);
 registerLegacySyncAction('firestore-enable-primary', () => enableFirestoreSync('primary'));
 registerLegacySyncAction('firestore-enable-shadow', () => enableFirestoreSync('shadow'));
 registerLegacySyncAction('firestore-disable-sync', disableFirestoreSync);
-registerAction('firestore-sync-now', (...args) => {
+function runSimpleFirestoreSync() {
   const simpleAttempt = syncFirestoreManually();
-  if (!simpleAttempt) {
-    if (isLegacySyncBlocked()) return false;
-    return syncFirestoreNow(...args);
-  }
-  return simpleAttempt.then(result => {
+  return simpleAttempt?.then(result => {
     showToast(result.detail, result.state === 'confirmed' ? 'success' : result.state === 'attention' ? 'error' : 'info');
     return result;
   });
+}
+
+registerAction('firestore-sync-now', (...args) => {
+  const attempt = runSimpleFirestoreSync();
+  if (attempt) return attempt;
+  if (!isLegacySyncBlocked()) return syncFirestoreNow(...args);
+  showToast('Aguarde a conexão com o Firestore para sincronizar.', 'info');
+  return false;
 });
 registerLegacySyncAction('firestore-force-sync', async () => {
   const ok = await syncFirestoreNow();
@@ -340,12 +345,38 @@ async function runManualSync(trigger) {
   showToast('Sincronização falhou. Verifique o log.', 'error');
   renderCurrentView();
 }
-registerLegacySyncAction('sync-now', () => {
+registerAction('sync-now', () => {
   setSyncPopoverOpen(false);
+  const attempt = runSimpleFirestoreSync();
+  if (attempt) return attempt;
+  if (isLegacySyncBlocked()) {
+    showToast('Aguarde a conexão com o Firestore para sincronizar.', 'info');
+    return false;
+  }
   return runManualSync('header-button');
 });
 registerLegacySyncAction('manual-sync-all', () => runManualSync('config-button'));
-registerAction('reload-app', () => {
+registerAction('reload-app', async () => {
+  const value = document.getElementById('config-cf-url')?.value.trim();
+  const token = document.getElementById('config-cf-token')?.value.trim();
+  let url;
+  try { url = new URL(value); } catch { /* invalid input */ }
+  if (!url || url.protocol !== 'https:' || url.username || url.password ||
+      url.search || url.hash || !token) {
+    showToast('Informe a URL HTTPS do Worker e o token do Cloudflare.', 'error');
+    return false;
+  }
+  const uid = globalThis.window?.EstudoApp?.simpleRuntime?.session?.scope?.uid;
+  if (!uid) {
+    showToast('Aguarde o Firestore carregar antes de configurar o Cloudflare.', 'info');
+    return false;
+  }
+  try {
+    await setCredential(`simple-cloudflare:${uid}`, { baseUrl: url.href, token });
+  } catch {
+    showToast('Não foi possível salvar a configuração do Cloudflare neste dispositivo.', 'error');
+    return false;
+  }
   globalThis.location?.reload();
   return true;
 });

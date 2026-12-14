@@ -81,15 +81,15 @@ export async function setCredential(key, value) {
   return new Promise((resolve, reject) => {
     const tx = credsDb.transaction([CREDS_STORE_NAME], 'readwrite');
     const store = tx.objectStore(CREDS_STORE_NAME);
-    const req = store.put(value, key);
+    store.put(value, key);
 
-    req.onsuccess = () => {
+    tx.oncomplete = () => {
       debugLog('credentials', '[Credentials] setCredential SUCCESS:', { key });
       resolve();
     };
-    req.onerror = () => {
-      console.error('[Credentials] setCredential ERROR:', { key, error: req.error });
-      reject(req.error);
+    tx.onabort = () => {
+      console.error('[Credentials] setCredential ERROR:', { key, error: tx.error });
+      reject(tx.error || new Error('Credential transaction aborted'));
     };
   });
 }
