@@ -111,6 +111,23 @@ async function openSimpleApp(browser, {
 }
 
 test.describe('simple runtime UI integration', () => {
+  test('opens an authenticated clean browser with only the active simple namespace', async ({ browser }) => {
+    const email = nextEmail();
+    const password = 'simple-app-password';
+    const account = await signUp(email, password);
+    await seedSimple(account.localId, createSingleEventState('Geração ativa', 'simple-only'));
+    const { page, context } = await openSimpleApp(browser, {
+      email, password, uid: account.localId, expectedEventId: 'simple-only',
+    });
+    try {
+      await expect(page.locator('body')).not.toHaveClass(/v1-sync-gated/);
+      await page.locator('#sidebar [data-view="med"]').click();
+      await expect(page.locator('#topbar-title')).toHaveText('Study Organizer');
+    } finally {
+      await context.close();
+    }
+  });
+
   test.beforeEach(async () => {
     const created = await createV1T11Harness({ projectId: PROJECT_ID });
     environment = created.environment;

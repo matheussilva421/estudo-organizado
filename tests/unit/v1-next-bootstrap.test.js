@@ -160,6 +160,20 @@ afterEach(() => {
 });
 
 describe('V1 next first access bootstrap', () => {
+  it('opens the confirmed simple generation without depending on the legacy baseline', async () => {
+    const { bootstrap } = await importModules();
+    const remoteApi = { getCurrentGeneration: vi.fn(), fetchGenerationRecords: vi.fn() };
+    const result = await bootstrap.bootstrapConfiguredV1Generation({
+      windowRef: {}, storage: { getItem: () => 'true' }, online: true,
+      initFirebaseServices: () => ({ configured: true, db: {}, auth: {} }),
+      wireFirestores: vi.fn(), authUser: { uid: 'study_user' }, remoteApi,
+      resolveSimpleGeneration: async uid => ({ uid, generationId: 'active_generation', authority: 'simple' }),
+    });
+
+    expect(result).toMatchObject({ status: 'ready', source: 'simple', uid: 'study_user',
+      generationId: 'active_generation', simpleAuthority: { authority: 'simple' } });
+    expect(remoteApi.getCurrentGeneration).not.toHaveBeenCalled();
+  });
   it('compacts only verified evolved event gaps while preserving surviving records', async () => {
     const { bootstrap } = await importModules();
     const state = academicState();

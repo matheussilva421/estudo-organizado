@@ -376,9 +376,10 @@ export async function inspectCutoverAuthority({
   timeoutMs = 4000,
   setTimeoutRef = globalThis.setTimeout,
   clearTimeoutRef = globalThis.clearTimeout,
+  discoverGeneration = false,
 } = {}) {
   if (typeof uid !== 'string' || !TOKEN.test(uid) ||
-    typeof generationId !== 'string' || !TOKEN.test(generationId) ||
+    (!discoverGeneration && (typeof generationId !== 'string' || !TOKEN.test(generationId))) ||
     typeof readControl !== 'function') {
     return { authority: 'blocked', reason: 'V1_AUTHORITY_INVALID_SCOPE' };
   }
@@ -399,13 +400,14 @@ export async function inspectCutoverAuthority({
   } finally {
     if (timer !== null) clearTimeoutRef?.(timer);
   }
+  const generation = discoverGeneration ? control?.generationId : generationId;
   const authority = classifyAuthority(control, clientVersion, {
     uid,
-    generation: generationId,
+    generation,
   });
   return authority === 'blocked'
     ? { authority, reason: 'V1_AUTHORITY_INVALID' }
-    : { authority, reason: null };
+    : { authority, reason: null, ...(discoverGeneration && authority === 'simple' ? { uid, generationId: generation } : {}) };
 }
 
 /** Resolve authority exclusively from a server-confirmed control read. */
@@ -558,6 +560,14 @@ export async function bootstrapConfiguredV1Generation(options = {}) {
   }
   if (typeof uid !== 'string' || !TOKEN.test(uid)) {
     return { enabled: true, status: 'blocked', reason: 'V1_BOOTSTRAP_INVALID_UID' };
+  }
+  if (config?.enabled !== true && options.resolveSimpleGeneration) {
+    const simple = await options.resolveSimpleGeneration(uid, { online });
+    if (simple?.authority === 'simple' && simple.uid === uid && TOKEN.test(simple.generationId || '')) {
+      localModule.clearActiveV1Context();
+      return { enabled: true, status: 'ready', source: 'simple', uid, generationId: simple.generationId,
+        state: {}, simpleAuthority: simple };
+    }
   }
   const result = await bootstrapV1Generation({
     uid,

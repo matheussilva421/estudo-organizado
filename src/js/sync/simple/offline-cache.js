@@ -23,7 +23,7 @@ export function readSimpleAuthorityCache(uid, generationId) {
   try {
     const value = JSON.parse(store.getItem(AUTHORITY_KEY) || 'null');
     return value && value.schemaVersion === 1 && value.state === 'simple' &&
-      value.uid === uid && value.generationId === generationId ? value : null;
+      value.uid === uid && (generationId === undefined || value.generationId === generationId) ? value : null;
   } catch { return null; }
 }
 

@@ -188,6 +188,7 @@ function gateV1FirstAccess(result) {
 
 async function releaseV1FirstAccess(result) {
   if (v1GenerationBlocked) return;
+  if (result?.source === 'simple') return;
   if (result?.uid && result?.generationId) {
     await cacheLocalGenerationState({
       uid: result.uid,
@@ -317,8 +318,18 @@ async function completeInitialization(options = {}) {
         simpleRuntime = runtime;
         if (window.EstudoApp) window.EstudoApp.simpleRuntime = runtime;
         runtime.ready.then(() => installAdapters(runtime)).catch(() => {});
+        if (options.waitForSimple) {
+          await runtime.ready;
+          if (!options.waitForSimple()) return;
+          setState(runtime.toState(state));
+          setV1GateLocked(false);
+        }
       } catch (error) {
         console.error('Falha ao iniciar runtime simple:', error);
+        if (options.waitForSimple) {
+          if (options.waitForSimple()) gateV1FirstAccess({ status: 'requires-network' });
+          return;
+        }
         document.dispatchEvent(new CustomEvent('app:primarySyncStatus', {
           detail: {
             mode: 'v1', status: 'error', reason: 'SIMPLE_RUNTIME_START_FAILED',
@@ -470,6 +481,19 @@ export function init(options = {}) {
         remoteApi: options.remoteApi,
         online: options.online,
         local: options.local,
+        resolveSimpleGeneration: async (uid, { online }) => {
+          if (online) {
+            const services = (options.initFirebaseServices || initFirebaseServices)();
+            const readControl = options.readCutoverControl || createFirestoreCutoverReader({
+              db: services.db, firestore: options.firestoreSdk || V1_FIRESTORE_SDK,
+            });
+            const result = await inspectCutoverAuthority({ uid, readControl, discoverGeneration: true });
+            if (result.authority === 'simple' || result.reason !== 'V1_AUTHORITY_UNAVAILABLE') return result;
+          }
+          const cached = readSimpleAuthorityCache(uid);
+          const baseline = cached && readSimpleProjectionCache(uid, cached.generationId);
+          return baseline ? { ...cached, authority: 'simple', baseline } : null;
+        },
         onBackgroundResult: result => {
           if (version !== session) return;
           if (isV1AuthFailure(result.reason)) {
@@ -489,9 +513,15 @@ export function init(options = {}) {
       release: result => { if (version === session) return releaseV1FirstAccess(result); },
     }).then(async result => {
       if (result?.status !== 'ready' || version !== session || v1GenerationBlocked) return;
-      let v1Authority;
+      let v1Authority = result.simpleAuthority;
       const testConfig = (options.windowRef || globalThis.window)?.[V1_BOOTSTRAP_TEST_CONFIG] ||
         globalThis.window?.[V1_BOOTSTRAP_TEST_CONFIG];
+      if (v1Authority) {
+        return completeInitialization({
+          v1Context: { uid: result.uid, generationId: result.generationId }, v1Authority,
+          waitForSimple: () => version === session,
+        });
+      }
       if (testConfig?.enabled === true && isSyntheticRuntime() &&
         typeof options.readCutoverControl !== 'function' &&
         typeof testConfig.readCutoverControl !== 'function') {
