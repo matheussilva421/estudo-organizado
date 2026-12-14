@@ -28,6 +28,42 @@ test.afterEach(async () => {
   harness = null;
 });
 
+test('saves automatic Reta Final sessions to Firestore before reload', async ({ browser }) => {
+  const email = nextSimpleEmail('simple-reta-final-complete');
+  const account = await signUpSimpleUser(email, PASSWORD, PROJECT_ID);
+  const state = createE2EState();
+  state.schemaVersion = 12;
+  const today = new Date().toISOString().slice(0, 10);
+  const blocks = ['civil', 'portugues'].map((id, ordem) => ({
+    id, ordem, discId: 'disc_1', topicos: [], minutos: 30, data: today, status: 'pendente',
+  }));
+  state.planejamento = { ativo: true, tipo: 'reta_final', planId: 'simple-completion-test',
+    retaFinal: { dataFinal: '2099-12-31', blocos: blocks } };
+  await harness.seed({ uid: account.localId, generationId: GENERATION_ID, state });
+  const { page, context } = await harness.open(browser, {
+    email, password: PASSWORD, uid: account.localId, generationId: GENERATION_ID,
+  });
+  contexts.push(context);
+  await page.locator('#sidebar [data-view="med"]').click();
+  const savedIds = [];
+  for (const block of blocks) {
+    const id = await page.evaluate(blockId => window.state.eventos.find(e =>
+      e.rfBlocoId === blockId && e.status === 'agendado')?.id, block.id);
+    expect(id).toBeTruthy();
+    await page.locator(`#main-content [data-action="mark-studied"][data-event-id="${id}"]`).click();
+    const registration = page.locator('#modal-registro-sessao');
+    await registration.locator('[data-action="toggle-study-type"][data-tipo="leitura"]').click();
+    await registration.locator('[data-action="save-registro-sessao"]').click();
+    await expect.poll(() => harness.readSimpleDoc(page, {
+      uid: account.localId, generationId: GENERATION_ID, kind: 'eventos', id,
+    })).toMatchObject({ status: 'estudei', rfBlocoId: block.id });
+    savedIds.push(id);
+  }
+  await page.reload();
+  await expect.poll(() => page.evaluate(ids => ids.map(id =>
+    window.state?.eventos?.find(e => e.id === id)?.status), savedIds)).toEqual(['estudei', 'estudei']);
+});
+
 test('A08/A09: records a timed session through the simple UI and reconciles offline, stats, history and clients', async ({ browser }) => {
   test.setTimeout(90_000);
   const email = nextSimpleEmail('simple-a08-a09');
