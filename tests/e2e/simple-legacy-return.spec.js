@@ -125,12 +125,13 @@ test('late 10.21 client keeps recoverable intents, fences conflicts and preserve
 
   await page.evaluate(() => window.EstudoApp.navigate('config'));
   await page.locator('[data-testid="simple-firestore-sync-now"]').click();
-  await expect.poll(async () => harness.readSimpleDoc(page, {
+  await expect(page.getByText('Dados atualizados na nuvem.', { exact: true })).toBeVisible();
+  expect(await harness.readSimpleDoc(page, {
     uid: account.localId, generationId: GENERATION, kind: 'eventos', id: 'ev-safe',
-  }), { timeout: 20_000 }).toMatchObject({ titulo: 'Editado A', notas: 'Editado B' });
-  await expect.poll(async () => harness.readSimpleDoc(page, {
+  })).toMatchObject({ titulo: 'Original', notas: 'Editado B' });
+  expect(await harness.readSimpleDoc(page, {
     uid: account.localId, generationId: GENERATION, kind: 'eventos', id: 'ev-new',
-  }), { timeout: 20_000 }).toMatchObject({ titulo: 'Criado A' });
+  })).toBeNull();
 
   expect(await harness.readSimpleDoc(page, {
     uid: account.localId, generationId: GENERATION, kind: 'eventos', id: 'ev-conflict',
@@ -140,7 +141,7 @@ test('late 10.21 client keeps recoverable intents, fences conflicts and preserve
   })).toBeNull();
   await expect.poll(() => page.evaluate(async () =>
     (await window.EstudoApp.simpleRuntime.repository.listRecoveryDrafts()).length))
-    .toBe(2);
+    .toBe(4);
 
   await session.context.close();
   await harness.cleanup();

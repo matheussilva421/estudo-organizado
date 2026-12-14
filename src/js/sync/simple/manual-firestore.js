@@ -1,5 +1,6 @@
 import { getCompleteness } from './projection.js';
 import { deriveSimpleStatus } from './status.js';
+import { isConditionalOfflineDraft } from './repository.js';
 
 const inFlight = new Map();
 
@@ -22,7 +23,7 @@ function errorDetail(error) {
   return 'Não foi possível confirmar as alterações no Firestore.';
 }
 
-/** Confirma a barreira SDK atual; clique manual nunca cria ou reenvia writes. */
+/** Reaplica rascunhos offline com precondições e confirma a barreira do SDK. */
 export function syncFirestoreNow({ session, repository, projection, timeoutMs = 15_000,
   signal, clock = globalThis } = {}) {
   const readProjection = typeof projection === 'function'
@@ -47,10 +48,26 @@ export function syncFirestoreNow({ session, repository, projection, timeoutMs = 
   const key = `${scope.uid}\u0000${scope.generation}\u0000${scope.epoch ?? ''}`;
   if (inFlight.has(key)) return inFlight.get(key);
 
-  const writeRevision = repository.getWriteRevision?.();
+  let writeRevision = repository.getWriteRevision?.();
   let wait;
   try {
     wait = Promise.resolve().then(async () => {
+      if (scope.online && repository.listRecoveryDrafts && repository.reapplyRecoveryDrafts) {
+        const drafts = await repository.listRecoveryDrafts();
+        const canContinue = () => {
+          const current = currentScope(session);
+          return current?.uid === scope.uid && current.generation === scope.generation &&
+            current.epoch === scope.epoch && current.online && !signal?.aborted;
+        };
+        if (!canContinue()) return { status: 'pending' };
+        if (drafts.some(isConditionalOfflineDraft)) {
+          const outcomes = await repository.reapplyRecoveryDrafts({ offlineOnly: true, canContinue });
+          if (!canContinue()) return { status: 'pending' };
+          const failed = outcomes.find(outcome => outcome.status !== 'confirmed');
+          if (failed) return failed;
+          writeRevision = repository.getWriteRevision?.();
+        }
+      }
       return repository.confirmPending();
     });
   } catch (error) {
@@ -61,7 +78,7 @@ export function syncFirestoreNow({ session, repository, projection, timeoutMs = 
     error => ({ error }),
   );
   const promise = runAttempt({ session, repository, readProjection, scope, timeoutMs,
-    signal, clock, barrierOutcome, writeRevision })
+    signal, clock, barrierOutcome, readWriteRevision: () => writeRevision })
     .catch(error => ({ state: 'attention', detail: errorDetail(error) }));
   inFlight.set(key, promise);
   let barrierSettled = false;
@@ -75,7 +92,7 @@ export function syncFirestoreNow({ session, repository, projection, timeoutMs = 
 }
 
 async function runAttempt({ session, repository, readProjection, scope, timeoutMs, signal,
-  clock, barrierOutcome, writeRevision }) {
+  clock, barrierOutcome, readWriteRevision }) {
   const isCurrent = () => {
     const current = currentScope(session);
     return current?.uid === scope.uid && current?.generation === scope.generation &&
@@ -114,6 +131,9 @@ async function runAttempt({ session, repository, readProjection, scope, timeoutM
       detail: errorDetail(submissionResult.error || { code: 'rejected' }),
     };
   }
+  if (submissionStatus === 'conflict') {
+    return { state: 'attention', detail: 'Uma edição offline continua guardada porque o registro mudou na nuvem.' };
+  }
   if (submissionResult && submissionStatus !== 'confirmed') return pending();
   if (outcome?.error) {
     if (outcome.error?.code === 'SIMPLE_CONFIRM_TIMEOUT') return pending();
@@ -132,6 +152,7 @@ async function runAttempt({ session, repository, readProjection, scope, timeoutM
   const kinds = projection.expectedKinds || [];
   const hasPending = kinds.some(kind => projection.pendingByKind?.[kind] === true);
   const hasError = kinds.some(kind => projection.errorsByKind?.[kind] === true);
+  const writeRevision = readWriteRevision();
   const newWriteStarted = typeof writeRevision === 'number' &&
     repository.getWriteRevision?.() !== writeRevision;
   const status = deriveSimpleStatus({
@@ -147,9 +168,6 @@ async function runAttempt({ session, repository, readProjection, scope, timeoutM
     return { state: 'attention', detail: 'Há uma falha de sincronização que precisa de atenção.' };
   }
   if (!completeness.complete || hasPending || newWriteStarted || completeness.source !== 'server') return pending();
-  // Preserved recovery drafts are independent evidence. They are never
-  // replayed by this manual barrier and must not turn a confirmed server
-  // barrier into an error; conflicts remain available for explicit review.
   return { state: 'confirmed', detail: 'Dados atualizados na nuvem.' };
 }
 

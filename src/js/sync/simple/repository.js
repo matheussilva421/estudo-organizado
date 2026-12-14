@@ -110,6 +110,14 @@ function hasMaterialConflict(source) {
   return conflicts.some(conflict => !['offline-baseline', 'projection-incomplete']
     .includes(conflict?.reason));
 }
+export function isConditionalOfflineDraft(draft) {
+  const source = draft?.command;
+  const pending = source?.recoveryDraft;
+  return source?.action !== 'legacy-return' && source?.conflicts?.length > 0 && !hasMaterialConflict(source) &&
+    Array.isArray(pending?.pendingWrites) && pending.pendingWrites.length > 0 &&
+    Array.isArray(pending.pendingPreconditions) && pending.pendingWrites.every(write =>
+      pending.pendingPreconditions.some(check => check.kind === write.kind && check.docId === write.docId));
+}
 function classify(error) {
   const code = `${error?.code || ''} ${error?.message || ''}`.toLowerCase();
   if (['permission-denied', 'invalid-argument', 'failed-precondition', 'not-found', 'does not exist', 'already-exists', 'unauthenticated', 'resource-exhausted'].some(x => code.includes(x))) return 'rejected';
@@ -332,10 +340,12 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
     async listRecoveryDrafts() {
       return recovery.listRecoveryDrafts({ uid: scope.uid, generation: scope.generation });
     },
-    async reapplyRecoveryDrafts() {
+    async reapplyRecoveryDrafts({ offlineOnly = false, canContinue = () => true } = {}) {
       const drafts = await recovery.listRecoveryDrafts({ uid: scope.uid, generation: scope.generation });
       const outcomes = [];
       for (const draft of drafts) {
+        if (!canContinue()) break;
+        if (offlineOnly && !isConditionalOfflineDraft(draft)) continue;
         const source = draft?.command;
         if (source && hasMaterialConflict(source)) continue;
         if (source && !source.conflicts &&

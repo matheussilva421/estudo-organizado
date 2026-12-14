@@ -46,8 +46,7 @@ describe('manual Firestore confirmation for simple runtime', () => {
     const first = syncFirestoreNow(context);
     const second = syncFirestoreNow(context);
     expect(second).toBe(first);
-    await Promise.resolve();
-    expect(context.repository.confirmPending).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(context.repository.confirmPending).toHaveBeenCalledTimes(1));
     barrier.resolve();
     await expect(first).resolves.toMatchObject({ state: 'confirmed' });
   });
@@ -135,12 +134,12 @@ describe('manual Firestore confirmation for simple runtime', () => {
       .mockImplementationOnce(() => firstBarrier.promise)
       .mockImplementationOnce(() => secondBarrier.promise) });
     const first = syncFirestoreNow(context);
+    await vi.waitFor(() => expect(context.repository.confirmPending).toHaveBeenCalledTimes(1));
     context.scope.epoch += 1;
     const second = syncFirestoreNow(context);
 
     expect(second).not.toBe(first);
-    await Promise.resolve();
-    expect(context.repository.confirmPending).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(context.repository.confirmPending).toHaveBeenCalledTimes(2));
     firstBarrier.resolve();
     secondBarrier.resolve();
     await expect(first).resolves.toMatchObject({ state: 'pending' });

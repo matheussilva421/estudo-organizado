@@ -640,10 +640,21 @@ describe('simple document repository', () => {
           expected: { id: 'ev-off', titulo: 'Base', notas: 'n' } }],
       },
     });
-    const outcomes = await instance.reapplyRecoveryDrafts();
+    await instance.saveRecoveryDraft({
+      uid: 'user-a', generation: 'gen-7', intentId: 'legacy-intent', action: 'legacy-return',
+      conflicts: [{ reason: 'offline-baseline' }], writes: [],
+      recoveryDraft: {
+        pendingWrites: [{ action: 'patch', kind: 'eventos', docId: 'ev-off', changes: { notas: 'Legado' } }],
+        pendingPreconditions: [{ kind: 'eventos', docId: 'ev-off', paths: ['notas'], expected: { notas: 'n' } }],
+      },
+    });
+    const outcomes = await instance.reapplyRecoveryDrafts({ offlineOnly: true });
+    expect(outcomes).toHaveLength(1);
     expect(outcomes[0]).toMatchObject({ status: 'confirmed' });
     expect(backend.documents.get(
       'users/user-a/v1SimpleNamespaces/gen-7/eventos/ev-off').titulo).toBe('Reaplicado');
+    expect(backend.documents.get(
+      'users/user-a/v1SimpleNamespaces/gen-7/eventos/ev-off').notas).toBe('n');
     expect(recovery.saved.length).toBeGreaterThan(1);
   });
 
