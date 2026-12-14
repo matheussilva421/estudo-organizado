@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { createE2EState } from '../helpers/e2e-state.js';
 
 function serializeState(state) {
@@ -712,18 +713,15 @@ test.describe('Estudo Organizado', () => {
 
     await expect(page.locator('#main-content')).toBeVisible();
 
-    const exportBtn = page.locator('[data-action="export-state"]');
-    if (await exportBtn.isVisible()) {
-      const [download] = await Promise.all([
-        page.waitForEvent('download', { timeout: 5000 }).catch(() => null),
-        exportBtn.click()
-      ]);
-
-      if (download) {
-        const content = await download.path();
-        expect(content).toBeTruthy();
-      }
-    }
+    const [download] = await Promise.all([
+      page.waitForEvent('download', { timeout: 5000 }),
+      page.getByRole('button', { name: 'Exportar JSON' }).click(),
+    ]);
+    expect(await download.failure()).toBeNull();
+    expect(download.suggestedFilename()).toMatch(/^estudo-organizado-backup-.*\.json$/);
+    const content = JSON.parse(await readFile(await download.path(), 'utf8'));
+    expect(content.schemaVersion).toBeGreaterThan(0);
+    expect(content.eventos.map(event => event.id)).toEqual(expect.arrayContaining(state.eventos.map(event => event.id)));
   });
 
   test('calendar renders and navigates months', async ({ page }) => {

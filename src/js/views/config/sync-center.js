@@ -41,7 +41,7 @@ function renderBackupRestoreCard() {
     {
       id: "cloudflare",
       title: "Cloudflare",
-      status: state.config?.cfSyncEnabled
+      status: isSimpleManualCloudflareInstalled() || state.config?.cfSyncEnabled
         ? "Backup configurado"
         : "Não configurado",
       at: state.config?.cfLastSyncAt,

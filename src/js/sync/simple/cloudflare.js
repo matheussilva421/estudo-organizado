@@ -1,4 +1,4 @@
-import { buildBackupEnvelope, validateBackupEnvelope } from './backup.js';
+import { buildBackupEnvelope, isBackupEnvelope, validateBackupEnvelope } from './backup.js';
 import { sha256Utf8 } from '../v1-next/sha256.js';
 
 /** Candidate transport for the immutable Worker; no legacy KV key is touched. */
@@ -117,7 +117,7 @@ function failureResult(error, accepted, backupId) {
 }
 
 function snapshotValidation(snapshot, scope, backupId) {
-  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
+  if (!isBackupEnvelope(snapshot)) {
     return { ok: false, reason: 'invalid-snapshot' };
   }
   const validation = validateBackupEnvelope(snapshot, { expectedScope: scope });
@@ -260,13 +260,16 @@ export function createSimpleManualCloudflareAdapter(context = {}) {
     ? context.projection
     : () => context.projection?.current || context.projection;
   const readRecovery = typeof context.recovery === 'function' ? context.recovery : () => context.recovery;
-  const adapter = options => {
+  const readScope = () => {
     const source = context.session.scope;
-    const scope = {
+    return normalizeScope({
       uid: source?.uid,
       generation: source?.generation ?? source?.generationId,
       epoch: source?.epoch,
-    };
+    });
+  };
+  const adapter = options => {
+    const scope = readScope();
     let projection;
     let recovery;
     try {
@@ -278,11 +281,37 @@ export function createSimpleManualCloudflareAdapter(context = {}) {
     return syncCloudflareNow({ ...context, ...options, scope, projection, recovery });
   };
   adapter.isReady = () => {
-    const source = context.session.scope;
+    const scope = readScope();
     const projection = readProjection();
-    const generation = source?.generation ?? source?.generationId;
-    return Boolean(normalizeScope({ ...source, generation }) && projection?.scope?.uid === source.uid &&
-      projection?.scope?.generation === generation);
+    return Boolean(scope && projection?.scope?.uid === scope.uid &&
+      projection?.scope?.generation === scope.generation);
+  };
+  adapter.readLatestBackup = async ({ signal, timeoutMs = 15_000 } = {}) => {
+    const scope = readScope();
+    const { transport } = context;
+    if (!scope || !adapter.isReady() || transport?.capabilities?.immutableSnapshots !== true) {
+      throw new Error('Cloudflare backup session is unavailable.');
+    }
+    const request = { signal, deadline: Date.now() + timeoutMs };
+    const entries = await callTransport(transport, 'listSnapshots', [scope], request);
+    const [latest] = entries.filter(entry =>
+      entry?.scope?.uid === scope.uid && entry.scope.generation === scope.generation &&
+      typeof entry.backupId === 'string' && /^[a-f0-9]{64}$/.test(entry.backupId) &&
+      typeof entry.createdAt === 'string' && Number.isFinite(Date.parse(entry.createdAt)))
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    if (!latest) return null;
+
+    const envelope = await callTransport(transport, 'getSnapshot', [latest.backupId], request);
+    const currentScope = readScope();
+    if (!currentScope || scopeKey(currentScope) !== scopeKey(scope)) {
+      throw new Error('Cloudflare backup session has changed.');
+    }
+    const expectedScope = { ...scope, epoch: latest.scope.epoch };
+    if (!snapshotValidation(envelope, expectedScope, latest.backupId).ok ||
+        envelope.contentHash !== latest.contentHash || envelope.createdAt !== latest.createdAt) {
+      throw new Error('Cloudflare backup integrity verification failed.');
+    }
+    return envelope;
   };
   return adapter;
 }

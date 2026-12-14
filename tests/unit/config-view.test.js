@@ -95,6 +95,7 @@ describe('views/config-view.js', () => {
     manualSyncModule = {
       isSimpleManualFirestoreInstalled: vi.fn(() => false),
       isSimpleManualCloudflareInstalled: vi.fn(() => false),
+      readLatestSimpleCloudflareBackup: vi.fn(),
     };
     simpleAdapter = {
       readSnapshot: vi.fn(() => ({
@@ -287,20 +288,26 @@ describe('views/config-view.js', () => {
       const mockRevokeObjectURL = vi.fn();
       vi.stubGlobal('URL', { createObjectURL: mockCreateObjectURL, revokeObjectURL: mockRevokeObjectURL });
       const mockClick = vi.fn();
-      vi.spyOn(document, 'createElement').mockReturnValue({ click: mockClick, href: '', download: '' });
+      const anchor = document.createElement('a');
+      mockClick.mockImplementation(() => expect(anchor.isConnected).toBe(true));
+      vi.spyOn(anchor, 'click').mockImplementation(mockClick);
+      vi.spyOn(document, 'createElement').mockReturnValue(anchor);
 
       configView.exportData();
       expect(storeModule.createExportableState).toHaveBeenCalled();
       expect(mockCreateObjectURL).toHaveBeenCalled();
       expect(mockClick).toHaveBeenCalled();
-      expect(appModule.showToast).toHaveBeenCalledWith('Dados exportados!', 'success');
+      expect(anchor.isConnected).toBe(false);
+      expect(appModule.showToast).toHaveBeenCalledWith('Download do JSON solicitado.', 'info');
     });
 
     it('uses a verified envelope only when the simple adapter is installed', async () => {
       const mockCreateObjectURL = vi.fn(() => 'blob:verified');
       vi.stubGlobal('URL', { createObjectURL: mockCreateObjectURL, revokeObjectURL: vi.fn() });
       const click = vi.fn();
-      vi.spyOn(document, 'createElement').mockReturnValue({ click, href: '', download: '' });
+      const anchor = document.createElement('a');
+      vi.spyOn(anchor, 'click').mockImplementation(click);
+      vi.spyOn(document, 'createElement').mockReturnValue(anchor);
       configView.setSimpleBackupAdapter(simpleAdapter);
 
       await configView.exportData();
@@ -573,6 +580,25 @@ describe('views/config-view.js', () => {
       expect(cloudSync.previewCloudflareRestore).toHaveBeenCalled();
       expect(cloudSync.pullFromCloudflare).not.toHaveBeenCalled();
       expect(appModule.openModal).toHaveBeenCalledWith('modal-prompt');
+    });
+
+    it('opens the simple Cloudflare preview with a download action and no restore write', async () => {
+      document.body.innerHTML = `
+        <select id="backup-restore-source"><option value="cloudflare">Cloudflare</option></select>
+        <div id="modal-prompt"><h2 id="modal-prompt-title"></h2>
+          <div id="modal-prompt-body"></div><button id="modal-prompt-save"></button></div>`;
+      const envelope = { format: 'verified-envelope', data: { schemaVersion: 12, eventos: [] } };
+      manualSyncModule.isSimpleManualCloudflareInstalled.mockReturnValue(true);
+      manualSyncModule.readLatestSimpleCloudflareBackup.mockResolvedValue(envelope);
+
+      await configView.restoreBackupFromSelectedSource();
+
+      expect(manualSyncModule.readLatestSimpleCloudflareBackup).toHaveBeenCalledOnce();
+      expect(document.getElementById('modal-prompt-title').textContent).toBe('Prévia do backup Cloudflare');
+      expect(document.getElementById('modal-prompt-save').textContent).toBe('Baixar JSON verificado');
+      expect(appModule.openModal).toHaveBeenCalledWith('modal-prompt');
+      expect(cloudSync.previewCloudflareRestore).not.toHaveBeenCalled();
+      expect(cloudSync.pullFromCloudflare).not.toHaveBeenCalled();
     });
 
     it('previews Drive remote data before pulling it', async () => {

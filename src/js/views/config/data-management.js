@@ -30,6 +30,10 @@ import {
 import { previewDriveRestore, pullFromDrive } from '../../drive-sync.js?v=8.37';
 import { previewRestoreImpact, validateBackupPayload } from '../../backup-restore.js?v=8.37';
 import {
+  isSimpleManualCloudflareInstalled,
+  readLatestSimpleCloudflareBackup,
+} from '../../sync/manual-sync.js?v=8.37';
+import {
   buildInstalledBackupEnvelope,
   createVerifiedPreRestoreBackup,
   getSimpleBackupAdapter,
@@ -76,7 +80,7 @@ export function archiveOldEvents(days = 90) {
   );
 }
 
-function downloadJsonBackup(payload, successMessage = 'Dados exportados!') {
+function downloadJsonBackup(payload) {
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
     type: 'application/json',
   });
@@ -84,9 +88,14 @@ function downloadJsonBackup(payload, successMessage = 'Dados exportados!') {
   const a = document.createElement('a');
   a.href = url;
   a.download = `estudo-organizado-backup-${todayStr()}.json`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-  showToast(successMessage, 'success');
+  document.body.appendChild(a);
+  try {
+    a.click();
+  } finally {
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+  showToast('Download do JSON solicitado.', 'info');
 }
 
 export function setSimpleBackupAdapter(adapter) {
@@ -96,7 +105,7 @@ export function setSimpleBackupAdapter(adapter) {
 export function exportData() {
   if (getSimpleBackupAdapter()) {
     return buildInstalledBackupEnvelope()
-      .then(envelope => downloadJsonBackup(envelope, 'Backup verificado exportado!'))
+      .then(downloadJsonBackup)
       .catch(() => showToast('Não foi possível criar um backup verificado neste contexto.', 'error'));
   }
   downloadJsonBackup(createExportableState());
@@ -114,6 +123,7 @@ export function openRestorePreviewModal(payload = state, options = {}) {
 
   const sourceLabel = options.sourceLabel || 'backup selecionado';
   const impact = options.impact || previewRestoreImpact(state, payload || {});
+  const downloadOnly = typeof options.onDownload === 'function';
   const warnings = (options.verification?.conflicts || []).map(conflict => {
     if (conflict.reason === 'pending-unconfirmed') return 'O backup contém alterações ainda não confirmadas.';
     if (conflict.reason === 'partial-backup') return 'O backup é parcial e não pode ser restaurado como estado completo.';
@@ -121,26 +131,31 @@ export function openRestorePreviewModal(payload = state, options = {}) {
     if (conflict.reason === 'invalid-envelope' || conflict.reason === 'content-hash-mismatch') return 'A integridade do backup não foi verificada.';
     return 'O backup requer revisão antes de continuar.';
   });
-  title.textContent = 'Prévia de restauração';
+  title.textContent = options.title || 'Prévia de restauração';
   body.innerHTML = `
     <div class="restore-preview-modal">
-      <div class="config-desc">Origem: <strong>${esc(sourceLabel)}</strong>. Revise o impacto antes de substituir os dados locais.</div>
+      <div class="config-desc">Origem: <strong>${esc(sourceLabel)}</strong>. ${downloadOnly
+        ? 'Cópia verificada. Confira as diferenças em relação aos dados exibidos no app.'
+        : 'Revise o impacto antes de substituir os dados locais.'}</div>
       ${renderRestoreImpactSummary(impact)}
+      ${downloadOnly ? '' : `
       <div class="restore-preview-warning">
         A restauração pode substituir eventos, editais, hábitos, revisões e configurações locais.
-      </div>
+      </div>`}
       ${warnings.map(warning => `<div class="restore-preview-warning">${esc(warning)}</div>`).join('')}
+      ${downloadOnly ? '' : `
       <div class="config-actions-row">
         <button type="button" class="btn btn-ghost btn-sm" data-action="export-data">
           <i class="fa fa-download"></i> Exportar antes de restaurar
         </button>
-      </div>
+      </div>`}
     </div>
   `;
   saveBtn.textContent = options.label || 'Restaurar';
-  saveBtn.className = 'btn btn-danger';
+  saveBtn.className = downloadOnly ? 'btn btn-primary' : 'btn btn-danger';
   saveBtn.disabled = options.canConfirm === false;
   saveBtn.onclick = () => {
+    if (downloadOnly) return options.onDownload();
     if (typeof options.onConfirm === 'function') {
       return Promise.resolve(options.onConfirm()).catch(() => {
         showToast('A restauração foi cancelada porque uma etapa de segurança falhou.', 'error');
@@ -308,6 +323,29 @@ function openRemoteRestorePreview(sourceLabel, previewPromise, onConfirm, label)
     });
 }
 
+async function openSimpleCloudflareBackupPreview() {
+  showToast('Lendo backup Cloudflare para prévia...', 'info');
+  try {
+    const envelope = await readLatestSimpleCloudflareBackup();
+    if (!envelope) {
+      showToast('Nenhum backup Cloudflare encontrado para a conta e a geração atuais.', 'info');
+      return false;
+    }
+    const verification = previewVerifiedRestore(envelope, state);
+    return openRestorePreviewModal(envelope.data, {
+      sourceLabel: 'Cloudflare',
+      title: 'Prévia do backup Cloudflare',
+      label: 'Baixar JSON verificado',
+      impact: verification.changes,
+      verification,
+      onDownload: () => downloadJsonBackup(envelope),
+    });
+  } catch {
+    showToast('Não foi possível ler e verificar o backup Cloudflare.', 'error');
+    return false;
+  }
+}
+
 export function restoreBackupFromSelectedSource() {
   const source = document.getElementById('backup-restore-source')?.value || 'local';
 
@@ -330,6 +368,7 @@ export function restoreBackupFromSelectedSource() {
   }
 
   if (source === 'cloudflare') {
+    if (isSimpleManualCloudflareInstalled()) return openSimpleCloudflareBackupPreview();
     if (!state.config?.cfSyncEnabled || !state.config?.cfUrl || !state.config?.cfToken) {
       showToast('Configure a sincronização Cloudflare antes de restaurar por ela.', 'error');
       return;

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 test('immutable local Worker discovers and previews a scoped restore without a local backup ID', async ({ browser }) => {
   test.setTimeout(60_000);
@@ -147,6 +148,33 @@ test('immutable local Worker discovers and previews a scoped restore without a l
       previewChanges: preview?.changes?.collections?.eventos?.added,
     };
   }, result.firstScope);
+  await freshPage.evaluate(async scope => {
+    const { installSimpleManualCloudflare } = await import('/js/sync/manual-sync.js?v=8.37');
+    const { createCloudflareHttpTransport } = await import('/js/sync/simple/cloudflare.js?v=8.37');
+    installSimpleManualCloudflare({
+      session: { mode: 'simple', scope: { ...scope, epoch: 2 } },
+      projection: { scope },
+      transport: createCloudflareHttpTransport({
+        baseUrl: 'http://127.0.0.1:8787', token: 'synthetic-backup-token',
+      }),
+    });
+  }, result.firstScope);
+  await freshPage.locator('[data-view="config"]').click();
+  await freshPage.locator('#backup-restore-source').selectOption('cloudflare');
+  await freshPage.getByRole('button', { name: 'Restaurar com prévia' }).click();
+  await expect(freshPage.locator('#modal-prompt-title')).toHaveText('Prévia do backup Cloudflare');
+  const downloadButton = freshPage.locator('#modal-prompt-save');
+  await expect(downloadButton).toHaveText('Baixar JSON verificado', { timeout: 3000 });
+  await expect(downloadButton).toBeVisible({ timeout: 3000 });
+  const pendingDownload = freshPage.waitForEvent('download', { timeout: 8000 }).catch(() => null);
+  await downloadButton.click({ timeout: 5000 });
+  await expect(freshPage.getByText('Download do JSON solicitado.', { exact: true })).toBeVisible();
+  const download = await pendingDownload;
+  expect(download).not.toBeNull();
+  expect(await download.failure()).toBeNull();
+  const downloaded = JSON.parse(await readFile(await download.path(), 'utf8'));
+  expect(downloaded.backupId).toBe(discovery.backupId);
+  expect(downloaded.data.eventos).toHaveLength(1);
   await freshContext.close();
   delete result.firstScope;
   result.discovery = discovery;

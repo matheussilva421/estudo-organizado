@@ -77,6 +77,10 @@ export function syncCloudflareManually(options = {}) {
   return simpleCloudflareAdapter(options);
 }
 
+export function readLatestSimpleCloudflareBackup(options) {
+  return simpleCloudflareAdapter?.readLatestBackup(options);
+}
+
 function emitStatus(status, payload = {}) {
   document.dispatchEvent(
     new CustomEvent('app:manualSyncStatus', {

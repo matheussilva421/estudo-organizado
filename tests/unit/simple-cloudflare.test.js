@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createBaseState, createEdital } from '../helpers/state-builders.js';
 import { normalizeStateRecords } from '../../src/js/sync/simple/domain-commands.js';
 import { createProjection, applyDelta } from '../../src/js/sync/simple/projection.js';
-import { syncCloudflareNow } from '../../src/js/sync/simple/cloudflare.js';
+import { createSimpleManualCloudflareAdapter, syncCloudflareNow } from '../../src/js/sync/simple/cloudflare.js';
 
 const KINDS = ['editais', 'disciplinas', 'eventos', 'habitos', 'retaFinalBlocos', 'meta', 'tombstones'];
 const baseScope = { uid: 'uid-a', generation: 'generation-a', epoch: 1 };
@@ -46,6 +46,26 @@ function fakeTransport(overrides = {}) {
 afterEach(() => vi.restoreAllMocks());
 
 describe('manual independent Cloudflare snapshots', () => {
+  it('reads the newest verified backup for this account and generation, across sessions', async () => {
+    const { scope, projection, recovery } = fixture();
+    const transport = fakeTransport();
+    const uploaded = await syncCloudflareNow({ scope, projection, recovery, transport });
+    const saved = transport.snapshots.get(uploaded.backupId);
+    transport.listSnapshots = vi.fn(async () => [{
+      backupId: saved.backupId, scope: saved.scope, contentHash: saved.contentHash, createdAt: saved.createdAt,
+    }]);
+    const adapter = createSimpleManualCloudflareAdapter({
+      session: { mode: 'simple', scope: { ...scope, epoch: 2 } }, projection, transport,
+    });
+
+    await expect(adapter.readLatestBackup()).resolves.toEqual(saved);
+    expect(transport.listSnapshots).toHaveBeenCalledWith({ ...scope, epoch: 2 }, expect.anything());
+    expect(transport.putSnapshot).toHaveBeenCalledOnce();
+
+    saved.data.eventos.push({ id: 'tampered' });
+    await expect(adapter.readLatestBackup()).rejects.toThrow(/integrity/i);
+  });
+
   it('preserves habits and root data stored under encoded Firestore IDs', async () => {
     const habit = { id: 'habit-1', data: '2026-12-14' };
     const archived = { id: 'archived-1', titulo: 'Sessão arquivada' };
