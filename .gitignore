@@ -68,6 +68,8 @@ output/
 *.db
 .env
 .env.local
+storage-state.json
+.auth/
 
 !src/js/firebase/firebase-config.js.example
 src/js/firebase/firebase-config.js
