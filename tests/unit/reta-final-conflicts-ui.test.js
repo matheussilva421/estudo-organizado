@@ -675,6 +675,23 @@ describe("Reta Final conflict review active surface", () => {
     store.state.config.syncMergeConflicts = savedMergeConflicts;
     view.refreshSimpleStatusPanel(root);
     expect(root.querySelector('[data-testid="rf-conflict-review"]')).not.toBeNull();
+
+    const manualChoice = root.querySelector('input[value="manual"]');
+    const manualInput = root.querySelector('.rf-conflict-manual-input');
+    manualChoice.checked = true;
+    manualInput.value = '{ "retaFinal": { "blocos": [] } }';
+    manualInput.setAttribute('aria-invalid', 'true');
+    root.querySelector('[data-rf-conflict-manual-status]').textContent = 'JSON inválido. Nada foi gravado.';
+    manualInput.focus();
+    view.refreshSimpleStatusPanel(root);
+
+    expect(root.querySelector('input[value="manual"]')).toBe(manualChoice);
+    expect(manualChoice.checked).toBe(true);
+    expect(root.querySelector('.rf-conflict-manual-input')).toBe(manualInput);
+    expect(manualInput.value).toBe('{ "retaFinal": { "blocos": [] } }');
+    expect(manualInput.getAttribute('aria-invalid')).toBe('true');
+    expect(root.querySelector('[data-rf-conflict-manual-status]').textContent).toBe('JSON inválido. Nada foi gravado.');
+    expect(document.activeElement).toBe(manualInput);
   });
 
   it("does not treat entity conflicts as Reta Final conflicts", async () => {

@@ -14,7 +14,10 @@ import {
   isSimpleManualCloudflareInstalled,
 } from "../../sync/manual-sync.js?v=8.37";
 import { formatBackupDateTime } from "./backup-settings.js?v=8.37";
-import { renderRetaFinalConflictReview } from "../reta-final-conflicts.js?v=8.37";
+import {
+  collectRetaFinalConflicts,
+  renderRetaFinalConflictReview,
+} from "../reta-final-conflicts.js?v=8.37";
 
 function renderBackupRestoreCard() {
   const fs = state.config?.firestoreSync || {};
@@ -675,6 +678,17 @@ export function renderSimpleSyncStatus(v1Status) {
         </div>`;
 }
 
+function retaFinalReviewSignature() {
+  const items = collectRetaFinalConflicts(state);
+  const text = JSON.stringify(items);
+  let hash = 2166136261;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${items.length}:${hash >>> 0}`;
+}
+
 export function refreshSimpleStatusPanel(root = document?.querySelector('[data-testid="sync-center"]'), legacyStatus = null) {
   if (!root) return false;
   const snapshot = getSimpleStatusSnapshot() || legacyStatus || null;
@@ -683,7 +697,13 @@ export function refreshSimpleStatusPanel(root = document?.querySelector('[data-t
   const draftsSlot = root.querySelector('[data-testid="simple-recovery-drafts-slot"]');
   if (draftsSlot) draftsSlot.innerHTML = renderSimpleRecoveryDrafts(snapshot);
   const conflictSlot = root.querySelector('[data-testid="rf-conflict-review-slot"]');
-  if (conflictSlot) conflictSlot.innerHTML = renderRetaFinalConflictReview(state);
+  if (conflictSlot) {
+    const signature = retaFinalReviewSignature();
+    if (conflictSlot.dataset.rfReviewSignature !== signature) {
+      conflictSlot.innerHTML = renderRetaFinalConflictReview(state);
+      conflictSlot.dataset.rfReviewSignature = signature;
+    }
+  }
   return true;
 }
 
@@ -708,7 +728,7 @@ function renderQuietSyncCenterCard() {
 
         <div data-testid="simple-sync-status-slot">${renderSimpleSyncStatus(v1Status)}</div>
         <div data-testid="simple-recovery-drafts-slot">${renderSimpleRecoveryDrafts(v1Status)}</div>
-        <div data-testid="rf-conflict-review-slot">${renderRetaFinalConflictReview(state)}</div>
+        <div data-testid="rf-conflict-review-slot" data-rf-review-signature="${retaFinalReviewSignature()}">${renderRetaFinalConflictReview(state)}</div>
         ${v1Status ? `
           <button type="button" class="btn btn-ghost btn-sm" data-action="download-sync-log">
             Baixar diagnóstico de sincronização
