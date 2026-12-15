@@ -113,12 +113,12 @@ export async function applyRetaFinalDraftAction(draftId, options = {}) {
   // snapshot confirmado localmente (sem canais legados) evita recusar a edição.
   if (globalThis.window?.EstudoApp?.simpleRuntime?.repository &&
       typeof saveStateToDB === "function") {
-    try {
-      await saveStateToDB({
-        skipCloudSync: true, skipFirestoreSync: true, skipDriveSync: true,
-        touchLocalBackup: false, skipSyncEvent: true, emitSaveStatus: false,
-      });
-    } catch { /* o commit abaixo reporta a indisponibilidade real */ }
+    // Se este snapshot local falhar, aborta antes do commit para nunca aplicar
+    // o rascunho sobre um envelope antigo ou divergente da projeção atual.
+    await saveStateToDB({
+      skipCloudSync: true, skipFirestoreSync: true, skipDriveSync: true,
+      touchLocalBackup: false, skipSyncEvent: true, emitSaveStatus: false,
+    });
   }
   const result = await commitRetaFinalDraft({
     db,
