@@ -213,6 +213,17 @@ export function ensureDB() {
   return openDatabaseSchema();
 }
 
+export async function persistSimplePreRestoreBackup(backup) {
+  const database = await ensureDB();
+  const key = JSON.stringify(['simple-pre-restore', backup.scope.uid, backup.scope.generation]);
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction([STORE_NAME], 'readwrite');
+    transaction.oncomplete = () => resolve(true);
+    transaction.onabort = () => reject(transaction.error || new Error('Pre-restore backup was not saved.'));
+    transaction.objectStore(STORE_NAME).put(backup, key);
+  });
+}
+
 /**
  * Inicializa banco de dados IndexedDB e carrega estado
  * @returns {Promise<void>}

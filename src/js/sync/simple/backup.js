@@ -3,7 +3,7 @@ import { reconcileRetaFinalAgenda } from '../../logic/reta-final-agenda.js';
 import { isPreservedEvent } from '../../logic/reta-final-events.js';
 import { createExportableState } from '../../store/export-state.js';
 import { todayStr, uid } from '../../utils.js?v=8.37';
-import { normalizeStateRecords } from './domain-commands.js';
+import { buildCommand, normalizeStateRecords } from './domain-commands.js';
 import { captureConsistentState, getCompleteness, projectionToState } from './projection.js';
 import { sha256Utf8 } from '../v1-next/sha256.js';
 
@@ -58,7 +58,7 @@ export async function restoreWithExpectedFingerprint(adapter, envelope, expected
   return adapter.restore(envelope, { expectedFingerprint });
 }
 
-export async function createVerifiedPreRestoreBackup(adapter = simpleBackupAdapter, { expectedScope } = {}) {
+export async function createVerifiedPreRestoreBackup(adapter = simpleBackupAdapter, { expectedScope, expectedFingerprint } = {}) {
   if (typeof adapter?.createPreRestoreBackup !== 'function' ||
     typeof adapter.persistPreRestoreBackup !== 'function' ||
     typeof adapter.getStateFingerprint !== 'function') {
@@ -67,6 +67,9 @@ export async function createVerifiedPreRestoreBackup(adapter = simpleBackupAdapt
   const beforeFingerprint = await adapter.getStateFingerprint();
   if (typeof beforeFingerprint !== 'string' || !beforeFingerprint) {
     throw new Error('A valid state fingerprint is required for pre-restore backup.');
+  }
+  if (expectedFingerprint !== undefined && beforeFingerprint !== expectedFingerprint) {
+    throw Object.assign(new Error('The restore preview is no longer current.'), { code: 'restore-preview-stale' });
   }
   const created = await adapter.createPreRestoreBackup();
   const backup = isBackupEnvelope(created) ? created : created?.envelope;
@@ -379,6 +382,35 @@ export function previewRestore(envelope, current = {}) {
   }
   const incoming = envelope.format === FORMAT ? envelope.data : envelope;
   const changes = previewRestoreImpact(current, incoming);
+  const currentRecords = normalizeStateRecords(current);
+  const incomingRecords = normalizeStateRecords(incoming);
+  for (const kind of ['retaFinalBlocos', 'meta', 'tombstones']) {
+    const before = currentRecords[kind];
+    const after = incomingRecords[kind];
+    const counts = { current: 0, incoming: 0, added: 0, removed: 0, kept: 0, changed: 0 };
+    for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      // Archive and reviews already have their own rows in the preview.
+      if (kind === 'meta' && id === '$root') continue;
+      const hadRecord = Object.hasOwn(before, id);
+      const hasRecord = Object.hasOwn(after, id);
+      if (hadRecord) counts.current += 1;
+      if (hasRecord) counts.incoming += 1;
+      if (!hadRecord) counts.added += 1;
+      else if (!hasRecord) counts.removed += 1;
+      else {
+        const comparable = record => {
+          if (kind !== 'meta' || id !== 'planejamento' || !record?.retaFinal) return record;
+          return { ...record, retaFinal: { ...record.retaFinal, blocos: [] } };
+        };
+        if (canonicalJson(comparable(before[id])) === canonicalJson(comparable(after[id]))) counts.kept += 1;
+        else counts.changed += 1;
+      }
+    }
+    changes.collections[kind] = counts;
+    for (const key of Object.keys(counts)) changes.totals[key] += counts[key];
+  }
+  changes.totals.preserved = changes.totals.kept;
+  changes.destructive = changes.totals.removed > 0;
   const conflicts = [];
   for (const [collection, counts] of Object.entries(changes.collections)) {
     if (counts.changed > 0) conflicts.push({ reason: 'existing-record-changed', collection, count: counts.changed });
@@ -387,11 +419,106 @@ export function previewRestore(envelope, current = {}) {
     conflicts.push({ reason: 'pending-unconfirmed' });
   }
   if (validation.completeness.label === 'partial') conflicts.push({ reason: 'partial-backup' });
+  if (changes.collections.tombstones.removed > 0) conflicts.push({ reason: 'existing-deletion' });
   const blockingReasons = [...new Set(conflicts.map(conflict => conflict.reason))];
   return {
     changes,
     conflicts,
     blockingReasons,
     complete: validation.completeness.complete === true,
+  };
+}
+
+/** Keep recovery scoped to the active simple session and require an online transaction. */
+export function createSimpleRestoreAdapter(runtime, persistPreRestoreBackup) {
+  const readProjection = () => {
+    const projection = runtime.projection;
+    const session = runtime.session.scope;
+    if (!projection || session.uid !== projection.scope.uid ||
+      session.generation !== projection.scope.generation) {
+      throw new Error('The active backup scope has changed.');
+    }
+    return projection;
+  };
+  const getStateFingerprint = () => {
+    const projection = readProjection();
+    return sha256Utf8(canonicalJson({
+      scope: projection.scope, records: projection.data,
+      source: getCompleteness(projection).source,
+      epoch: runtime.session.scope.epoch, revision: runtime.repository.getWriteRevision(),
+    }));
+  };
+  const createPreRestoreBackup = () => {
+    const projection = readProjection();
+    return buildBackupEnvelope({ projection, scope: projection.scope, fromProjection: true });
+  };
+
+  return {
+    restoreOnly: true,
+    getStateFingerprint,
+    createPreRestoreBackup,
+    persistPreRestoreBackup,
+    async readSnapshot() {
+      const backup = await createPreRestoreBackup();
+      return { scope: backup.scope, recovery: backup.data };
+    },
+    async restore(envelope, { expectedFingerprint }) {
+      const projection = readProjection();
+      const repository = runtime.repository;
+      const canContinue = () => {
+        try {
+          return globalThis.navigator?.onLine !== false &&
+            getCompleteness(readProjection()).source === 'server' &&
+            getStateFingerprint() === expectedFingerprint;
+        } catch {
+          return false;
+        }
+      };
+      const validation = validateBackupEnvelope(envelope, { expectedScope: projection.scope });
+      if (!canContinue() || !isBackupEnvelope(envelope) || !validation.ok ||
+        validation.completeness.complete !== true || envelope.pendingUnconfirmed ||
+        (await repository.confirmPending()).status !== 'confirmed' ||
+        (await repository.listRecoveryDrafts()).length) {
+        throw new Error('Restore requires the current confirmed server state and no recovery drafts.');
+      }
+      const backup = await createPreRestoreBackup();
+      const preview = previewRestore(envelope, backup.data);
+      if (!canContinue() || !preview.complete || preview.blockingReasons.length) {
+        throw new Error('The backup no longer matches a safe restore preview.');
+      }
+
+      const before = normalizeStateRecords(backup.data);
+      const command = buildCommand({
+        scope: projection.scope, action: 'restore-backup', origin: 'user',
+        input: { beforeState: backup.data, afterState: envelope.data },
+        projection: { ...projection, data: before },
+      });
+      if (!command) return true;
+      const writes = command.writes || [command];
+      const blockedIds = new Set(Object.values(projection.data.tombstones).map(item =>
+        String(item.id ?? item.entityId ?? item.key)));
+      if (command.conflicts?.length || writes.some(write =>
+        (write.kind === 'tombstones' && write.action !== 'create') ||
+        (write.action === 'create' && blockedIds.has(String(write.data?.id ?? write.docId))))) {
+        throw new Error('Restore conflicts with an existing deletion or a newer record.');
+      }
+      const preconditions = writes.map(write => {
+        const records = projection.data[write.kind];
+        const migratedId = encodeURIComponent(write.docId);
+        if (!Object.hasOwn(records, write.docId) && Object.hasOwn(records, migratedId)) {
+          write.docId = migratedId;
+        }
+        const expected = Object.hasOwn(records, write.docId) ? records[write.docId] : null;
+        if ((write.action === 'create') !== (expected === null)) {
+          throw new Error('Restore conflicts with a stored record identity.');
+        }
+        return { kind: write.kind, docId: write.docId, expected };
+      });
+      await repository.restoreFromBackup({
+        uid: projection.scope.uid, generation: projection.scope.generation,
+        intentId: command.intentId, writes, preconditions,
+      }, canContinue);
+      return true;
+    },
   };
 }

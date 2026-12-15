@@ -103,7 +103,8 @@ export function setSimpleBackupAdapter(adapter) {
 }
 
 export function exportData() {
-  if (getSimpleBackupAdapter()) {
+  const adapter = getSimpleBackupAdapter();
+  if (adapter && !adapter.restoreOnly) {
     return buildInstalledBackupEnvelope()
       .then(downloadJsonBackup)
       .catch(() => showToast('Não foi possível criar um backup verificado neste contexto.', 'error'));
@@ -128,6 +129,7 @@ export function openRestorePreviewModal(payload = state, options = {}) {
     if (conflict.reason === 'pending-unconfirmed') return 'O backup contém alterações ainda não confirmadas.';
     if (conflict.reason === 'partial-backup') return 'O backup é parcial e não pode ser restaurado como estado completo.';
     if (conflict.reason === 'existing-record-changed') return 'Há registros existentes com conteúdo diferente.';
+    if (conflict.reason === 'existing-deletion') return 'O backup não inclui exclusões que já foram registradas.';
     if (conflict.reason === 'invalid-envelope' || conflict.reason === 'content-hash-mismatch') return 'A integridade do backup não foi verificada.';
     return 'O backup requer revisão antes de continuar.';
   });
@@ -277,7 +279,9 @@ export async function previewVerifiedBackupRestore(envelope, file = { name: 'bac
         return false;
       }
       try {
-        const preRestore = await createVerifiedPreRestoreBackup(adapter, { expectedScope: previewScope });
+        const preRestore = await createVerifiedPreRestoreBackup(adapter, {
+          expectedScope: previewScope, expectedFingerprint: previewFingerprint,
+        });
         const currentSnapshot = await adapter.readSnapshot();
         const currentFingerprint = await adapter.getStateFingerprint();
         const currentScope = currentSnapshot?.scope || adapter.scope || previewScope;
@@ -293,9 +297,19 @@ export async function previewVerifiedBackupRestore(envelope, file = { name: 'bac
           showToast('O estado ou os conflitos mudaram após a prévia; revise o backup novamente antes de restaurar.', 'error');
           return false;
         }
-        return restoreWithExpectedFingerprint(adapter, envelope, currentFingerprint);
+      } catch (error) {
+        const message = error?.code === 'restore-preview-stale'
+          ? 'O estado mudou após a prévia; revise o backup novamente antes de restaurar.'
+          : 'Não foi possível criar um backup local verificável; a restauração foi cancelada.';
+        showToast(message, 'error');
+        return false;
+      }
+      try {
+        const restored = await restoreWithExpectedFingerprint(adapter, envelope, previewFingerprint);
+        if (restored === true) showToast('Backup restaurado e confirmado no Firestore.', 'success');
+        return restored;
       } catch {
-        showToast('Não foi possível criar um backup local verificável; a restauração foi cancelada.', 'error');
+        showToast('O Firestore não confirmou a restauração. Confira os dados e abra uma nova prévia.', 'error');
         return false;
       }
     },

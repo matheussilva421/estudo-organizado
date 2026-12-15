@@ -76,6 +76,8 @@ import {
   installSimpleManualFirestore,
 } from './sync/manual-sync.js?v=8.37';
 import { createCloudflareHttpTransport } from './sync/simple/cloudflare.js?v=8.37';
+import { createSimpleRestoreAdapter, registerSimpleBackupAdapter } from './sync/simple/backup.js?v=8.37';
+import { persistSimplePreRestoreBackup } from './store/indexeddb.js';
 import { getCredential } from './credentials.js?v=8.37';
 import {
   collection,
@@ -248,6 +250,7 @@ async function completeInitialization(options = {}) {
               repository: runtime.repository,
               projection: () => runtime.projection,
             });
+            registerSimpleBackupAdapter(createSimpleRestoreAdapter(runtime, persistSimplePreRestoreBackup));
             const cloudflareConfig = globalThis.window?.__ESTUDO_SIMPLE_CLOUDFLARE__ ||
               localCloudflare ||
               (state.config?.cfUrl && state.config?.cfToken
@@ -442,6 +445,7 @@ export function init(options = {}) {
     // Capture a debounced edit under the departing identity before clearing its context.
     const saved = saveTimeout ? saveStateToDB() : Promise.resolve();
     stopV1Sync();
+    registerSimpleBackupAdapter(null);
     try { window.EstudoApp?.simpleRuntime?.dispose?.(); } catch { /* keep auth transition moving */ }
     if (window.EstudoApp) {
       delete window.EstudoApp.simpleRuntime;

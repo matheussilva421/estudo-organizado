@@ -143,10 +143,11 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
     return sdk.deleteDoc(ref);
   }
 
-  async function perform(command) {
+  async function perform(command, canContinue = () => true) {
     const preconditions = Array.isArray(command.preconditions) ? command.preconditions : [];
     if (preconditions.length) {
       return sdk.runTransaction(db, async transaction => {
+        if (!canContinue()) throw new Error('The restore preview is no longer current.');
         const reads = [];
         for (const precondition of preconditions) {
           const ref = refFor(precondition);
@@ -195,6 +196,7 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
         const writes = Object.hasOwn(command, 'writes') ? command.writes
           .filter(write => write.action !== 'patch' || Object.keys(write.changes).length > 0)
           : [command];
+        if (!canContinue()) throw new Error('The restore preview is no longer current.');
         for (const write of writes) {
           const ref = refFor(write);
           if (write.action === 'create') transaction.set(ref, cleanData(write.data));
@@ -324,6 +326,13 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
   return {
     scope: Object.freeze({ ...scope }),
     getWriteRevision() { return writeRevision; },
+    async restoreFromBackup(input, canContinue) {
+      const command = validateCommand(input, scope);
+      if (!command.preconditions?.length) throw new Error('Restore requires transaction preconditions.');
+      if (command.writes.length > 500) throw new Error('Restore exceeds a single Firestore transaction.');
+      await perform(command, canContinue);
+      writeRevision += 1;
+    },
     submit,
     async saveRecoveryDraft(command) {
       if (command?.uid !== scope.uid || command?.generation !== scope.generation) {

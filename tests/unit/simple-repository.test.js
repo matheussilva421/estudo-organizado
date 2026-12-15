@@ -626,6 +626,21 @@ describe('simple document repository', () => {
     expect(backend.documents.get(path).titulo).toBe('Editado por B');
   });
 
+  it('does not overwrite a restore collision or queue the rejected restore', async () => {
+    const { backend, recovery, instance } = repository();
+    const basePath = 'users/user-a/v1SimpleNamespaces/gen-7/eventos/';
+    backend.documents.set(basePath + 'existing', { id: 'existing', titulo: 'Gravado noutro cliente' });
+    const writes = ['missing', 'existing'].map(docId => ({
+      kind: 'eventos', docId, action: 'create', data: { id: docId, titulo: 'Do backup' },
+    }));
+    const preconditions = writes.map(({ kind, docId }) => ({ kind, docId, expected: null }));
+    await expect(instance.restoreFromBackup({ intentId: 'restore', writes, preconditions }, () => true))
+      .rejects.toMatchObject({ code: 'failed-precondition' });
+    expect(backend.documents.has(basePath + 'missing')).toBe(false);
+    expect(backend.documents.get(basePath + 'existing').titulo).toBe('Gravado noutro cliente');
+    expect(recovery.saved).toEqual([]);
+  });
+
   it('reapplies_a_preserved_offline_draft_after_server_baseline', async () => {
     const { backend, recovery, instance } = repository();
     await instance.submit({ intentId: 'create-offline', action: 'create', kind: 'eventos',

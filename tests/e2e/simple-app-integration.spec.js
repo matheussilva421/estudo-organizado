@@ -187,6 +187,83 @@ test.describe('simple runtime UI integration', () => {
     await session.context.close();
   });
 
+  test('restores a missing event from a verified backup through the real app', async ({ browser }) => {
+    const email = nextEmail();
+    const password = 'simple-app-password';
+    const account = await signUp(email, password);
+    const state = createSingleEventState('Evento preservado', 'ev_simple_app');
+    await seedSimple(account.localId, state);
+    const session = await openSimpleApp(browser, { email, password, uid: account.localId });
+    try {
+      const { page } = session;
+      const envelope = await page.evaluate(async () => {
+        const { buildBackupEnvelope } = await import('/js/sync/simple/backup.js');
+        const { applyDelta } = await import('/js/sync/simple/projection.js?v=8.37');
+        const current = window.EstudoApp.simpleRuntime.projection;
+        const { uid, generation } = current.scope;
+        const restored = {
+          ...current.data.eventos.ev_simple_app,
+          id: 'ev_simple_restore',
+          titulo: 'Evento recuperado do backup',
+        };
+        const { projection } = applyDelta(current, {
+          uid, generation, kind: 'eventos',
+          changes: [{ type: 'added', id: restored.id, data: restored }],
+          metadata: { fromCache: false, hasPendingWrites: false },
+        });
+        return buildBackupEnvelope({ projection, scope: current.scope, fromProjection: true });
+      });
+      await page.locator('#sidebar [data-view="config"]').click();
+      const confirm = page.locator('#modal-prompt-save');
+      const unavailable = page.getByText('Backup verificado inválido ou sem adapter simples instalado.');
+      const openPreview = async () => {
+        const picker = page.waitForEvent('filechooser');
+        await page.locator('[data-action="import-data"]').click();
+        await (await picker).setFiles({
+          name: 'backup-verificado.json', mimeType: 'application/json',
+          buffer: Buffer.from(JSON.stringify(envelope)),
+        });
+        await expect(confirm.or(unavailable).filter({ visible: true })).toBeVisible({ timeout: 5_000 });
+        expect(await unavailable.isVisible(), 'O app precisa instalar o adaptador de restauração').toBe(false);
+        await expect(confirm).toHaveText('Restaurar backup verificado');
+      };
+      const titles = () => page.evaluate(() => window.state.eventos.map(event => event.titulo).sort());
+      await openPreview();
+      expect(await titles()).toEqual(['Evento preservado']);
+
+      await seedSimple(account.localId, createSingleEventState('Alteração em outro cliente', 'ev_simple_app'));
+      await expect.poll(titles).toEqual(['Alteração em outro cliente']);
+      await confirm.click();
+      await expect.poll(() => page.locator('.toast').allTextContents()).toEqual(
+        expect.arrayContaining([expect.stringMatching(/restauração foi cancelada|revise o backup/i)]),
+      );
+      expect(await titles()).toEqual(['Alteração em outro cliente']);
+      await page.locator('#modal-prompt').getByRole('button', { name: 'Cancelar', exact: true })
+        .click({ timeout: 5_000 });
+
+      await seedSimple(account.localId, state);
+      await expect.poll(titles).toEqual(['Evento preservado']);
+      await openPreview();
+      await confirm.click();
+      await expect.poll(titles).toEqual(['Evento preservado', 'Evento recuperado do backup']);
+      const protectedBackup = await page.evaluate(async scope => {
+        const { ensureDB, STORE_NAME } = await import('/js/store/indexeddb.js');
+        const database = await ensureDB();
+        return new Promise((resolve, reject) => {
+          const key = JSON.stringify(['simple-pre-restore', scope.uid, scope.generation]);
+          const request = database.transaction(STORE_NAME).objectStore(STORE_NAME).get(key);
+          request.onsuccess = () => resolve(request.result?.data.eventos.map(event => event.titulo));
+          request.onerror = () => reject(request.error);
+        });
+      }, envelope.scope);
+      expect(protectedBackup).toEqual(['Evento preservado']);
+      await page.reload();
+      await expect.poll(titles).toEqual(['Evento preservado', 'Evento recuperado do backup']);
+    } finally {
+      await session.context.close();
+    }
+  });
+
   test('sends a verified backup through the immutable local Worker button', async ({ browser }) => {
     const email = nextEmail();
     const password = 'simple-app-password';
