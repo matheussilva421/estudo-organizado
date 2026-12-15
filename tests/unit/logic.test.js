@@ -1632,6 +1632,9 @@ describe('logic.js', () => {
 
         expect(store.state.eventos.filter((e) => e.seqId === 'seq_1' && e.status === 'agendado')).toHaveLength(0);
         expect(global.document.getElementById('modal-prompt-title').textContent).toBe('Continuar etapa parcial');
+        const promptBody = global.document.getElementById('modal-prompt-body').innerHTML;
+        expect(promptBody).toContain('Você já estudou 1h 11min de 2h.');
+        expect(promptBody).toContain('Criar nova sessão');
 
         global.document.getElementById('modal-prompt-save').onclick();
 

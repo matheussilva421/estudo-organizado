@@ -606,11 +606,11 @@ function openPartialPlanningStartPrompt(seq, remainingMinutes, studiedMinutes, t
   saveBtn.textContent = 'Retomar anterior';
   bodyEl.innerHTML = `
     <div class="modal-note">
-      VocÃª jÃ¡ estudou ${esc(formatPlanningMinutes(studiedMinutes))} de ${esc(formatPlanningMinutes(targetMinutes))}.
-      A prÃ³xima meta serÃ¡ de ${esc(formatPlanningMinutes(remainingMinutes))}.
+      Você já estudou ${esc(formatPlanningMinutes(studiedMinutes))} de ${esc(formatPlanningMinutes(targetMinutes))}.
+      A próxima meta será de ${esc(formatPlanningMinutes(remainingMinutes))}.
     </div>
     <div class="flex gap-sm mt-3">
-      <button type="button" class="btn btn-ghost" id="prompt-start-new-session">Criar nova sessÃ£o</button>
+      <button type="button" class="btn btn-ghost" id="prompt-start-new-session">Criar nova sessão</button>
     </div>
   `;
 

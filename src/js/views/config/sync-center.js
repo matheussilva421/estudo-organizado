@@ -706,6 +706,7 @@ function renderQuietSyncCenterCard() {
 
         <div data-testid="simple-sync-status-slot">${renderSimpleSyncStatus(v1Status)}</div>
         <div data-testid="simple-recovery-drafts-slot">${renderSimpleRecoveryDrafts(v1Status)}</div>
+        ${renderRetaFinalConflictReview(state)}
         ${v1Status ? `
           <button type="button" class="btn btn-ghost btn-sm" data-action="download-sync-log">
             Baixar diagnóstico de sincronização

@@ -577,6 +577,83 @@ describe("Reta Final conflict actions", () => {
       "error",
     );
   });
+
+  it("clears manual JSON feedback when the user edits the input", async () => {
+    const host = renderInto(collectRetaFinalConflicts(appState()));
+    host.querySelector('input[value="manual"]').checked = true;
+    const textarea = host.querySelector("textarea");
+    textarea.value = "{ not-json";
+
+    await invokeAction(
+      "rf-conflict-apply",
+      host.querySelector('[data-action="rf-conflict-apply"]'),
+    );
+
+    const status = host.querySelector("[data-rf-conflict-manual-status]");
+    expect(status.textContent).toContain("JSON inválido");
+    expect(status.classList.contains("rf-conflict-manual-status--error")).toBe(
+      true,
+    );
+    expect(textarea.getAttribute("aria-invalid")).toBe("true");
+
+    textarea.value = '{ "retaFinal": { "blocos": [] } }';
+    await invokeAction("rf-conflict-manual-input", textarea);
+
+    expect(status.textContent).toBe("");
+    expect(status.classList.contains("rf-conflict-manual-status--error")).toBe(
+      false,
+    );
+    expect(textarea.hasAttribute("aria-invalid")).toBe(false);
+  });
+});
+
+describe("Reta Final conflict review active surface", () => {
+  it("renders pending conflicts inside the active sync center card", async () => {
+    vi.resetModules();
+    vi.doMock("../../src/js/sync/firestore-sync-engine.js?v=8.37", () => ({
+      getFirestoreSyncStatus: () => ({
+        configured: true,
+        signedIn: false,
+        enabled: false,
+        mode: "primary",
+        hasPendingWrites: false,
+        conflict: null,
+        lastError: null,
+      }),
+    }));
+    const source = appState({
+      conflict: null,
+      topConfig: {
+        syncMergeConflicts: {
+          type: "reta-final-three-way",
+          detectedAt: NOW,
+          items: [
+            {
+              planId: "plan-1",
+              blockId: "rf-1",
+              fieldPath: "retaFinal.blocos.rf-1.minutos",
+              base: 45,
+              local: 60,
+              remote: 90,
+              reason: "colisao",
+            },
+          ],
+        },
+      },
+    });
+    const store = await import("../../src/js/store.js?v=8.37");
+    store.state.planejamento = source.planejamento;
+    store.state.config = source.config;
+    const view = await import(
+      "../../src/js/views/config/sync-center.js?v=8.37"
+    );
+
+    const html = view.renderQuietSyncCenterCard();
+
+    expect(html).toContain('data-testid="sync-center"');
+    expect(html).toContain('data-testid="rf-conflict-review"');
+    expect(html).toContain('data-action="rf-conflict-manual-input"');
+  });
 });
 
 describe("resolveRetaFinalConflictAtomically", () => {
