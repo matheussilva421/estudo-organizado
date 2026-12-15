@@ -2196,7 +2196,8 @@ button.cal-event-chip:focus-visible {
 .session-group-section.card,
 .session-disc-card,
 .historico-toolbar.card,
-.habit-history-card.card {
+.habit-history-card.card,
+.editais-arquivados.card {
   height: auto;
   overflow: visible;
 }

@@ -588,9 +588,9 @@ describe('CSS architecture', () => {
       ]
     ].map((file) => read(file)).join('\n');
 
-    expect(html).toContain('css/styles.css?v=11.08');
-    expect(serviceWorker).toContain("APP_VERSION = '11.08'");
-    expect(syncDiagnostic).toContain("DIAGNOSTIC_BUILD_VERSION = '11.08'");
+    expect(html).toContain('css/styles.css?v=11.09');
+    expect(serviceWorker).toContain("APP_VERSION = '11.09'");
+    expect(syncDiagnostic).toContain("DIAGNOSTIC_BUILD_VERSION = '11.09'");
     expect(appSources).not.toMatch(/v=8\.(?:[3-5](?!\d))|APP_VERSION = '8\.(?:[3-5](?!\d))'/);
   });
 
@@ -689,6 +689,13 @@ describe('CSS architecture', () => {
     expect(habitHistoryBlock).toContain('height: auto');
     expect(habitHistoryBlock).toContain('overflow: visible');
     expect(habitListBlock).toContain('overflow: visible');
+  });
+
+  it('keeps the archived editais section visible and interactive', () => {
+    const legacyStyles = read('src/css/styles.css');
+    const archivedBlock = extractCssBlock(legacyStyles, '.editais-arquivados.card');
+    expect(archivedBlock).toContain('height: auto');
+    expect(archivedBlock).toContain('overflow: visible');
   });
 
   it('keeps the final stylesheet from compressing study sequence cards', () => {
