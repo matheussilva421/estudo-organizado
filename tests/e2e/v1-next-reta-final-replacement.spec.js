@@ -374,9 +374,11 @@ test('substitui A por B pela interface real e converge sem ressurreição', asyn
   });
 
   await first.page.evaluate(() => document.querySelector('[data-view="ciclo"]')?.click());
-  await first.page.waitForTimeout(500);
-  await first.page.evaluate(() =>
-    document.querySelector('[data-action="remover-planejamento"]')?.click());
+  const planActions = first.page.locator('.ciclo-header-buttons');
+  await planActions.locator('[data-action="ciclo-toggle-kebab"]').click();
+  const removePlan = planActions.locator('[data-action="rf-plan-delete"]');
+  await expect(removePlan).toBeVisible();
+  await removePlan.click();
   await expect(first.page.locator('#modal-confirm')).toBeVisible();
   await first.page.click('#confirm-ok-btn');
   await expect.poll(async () => (await localPlan(first.page)).blocks.length).toBe(0);

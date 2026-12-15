@@ -83,6 +83,10 @@ function renderCalendarEventChip(event, { tag = 'button', extraStyle = '' } = {}
 
 // ── Navigation ──
 export function calNavigate(dir) {
+  if (dir === 0) {
+    resetCalDate();
+    return;
+  }
   const calViewMode = getCalViewMode();
   const calDate = getCalDate();
   if (calViewMode === 'mes') {

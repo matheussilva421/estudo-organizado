@@ -637,7 +637,7 @@ const SIMPLE_RECOVERY_LABELS = Object.freeze({
   'toggle-assunto': 'Progresso de tópico',
 });
 
-function renderSimpleRecoveryDrafts(status) {
+export function renderSimpleRecoveryDrafts(status) {
   const drafts = Array.isArray(status?.recoveryDrafts) ? status.recoveryDrafts : [];
   if (!drafts.length) return '';
   return `
@@ -659,6 +659,32 @@ function renderSimpleRecoveryDrafts(status) {
     </div>`;
 }
 
+export function renderSimpleSyncStatus(v1Status) {
+  if (!v1Status) return "";
+  const toneClass = v1Status.state === "atencao-necessaria"
+    ? " config-save-status--error"
+    : v1Status.state === "sincronizando"
+      ? " config-save-status--saving"
+      : "";
+  return `
+        <div class="v1-sync-status config-save-status${toneClass} v1-sync-status--${esc(v1Status.state)}"
+          data-testid="v1-sync-status" data-state="${esc(v1Status.state)}"
+          role="status" aria-live="${esc(v1Status.ariaLive)}" aria-atomic="true">
+          <strong data-v1-sync-label>${esc(v1Status.label)}</strong>
+          <p data-v1-sync-message>${esc(v1Status.message)}</p>
+        </div>`;
+}
+
+export function refreshSimpleStatusPanel(root = document?.querySelector('[data-testid="sync-center"]'), legacyStatus = null) {
+  if (!root) return false;
+  const snapshot = getSimpleStatusSnapshot() || legacyStatus || null;
+  const statusSlot = root.querySelector('[data-testid="simple-sync-status-slot"]');
+  if (statusSlot) statusSlot.innerHTML = renderSimpleSyncStatus(snapshot);
+  const draftsSlot = root.querySelector('[data-testid="simple-recovery-drafts-slot"]');
+  if (draftsSlot) draftsSlot.innerHTML = renderSimpleRecoveryDrafts(snapshot);
+  return true;
+}
+
 function renderQuietSyncCenterCard() {
   const model = buildCurrentSyncCenterModel();
   const v1Status = model.v1Status || null;
@@ -670,21 +696,6 @@ function renderQuietSyncCenterCard() {
     ? `Último envio manual: ${formatBackupDateTime(lastManualSyncAt)}`
     : "Nenhuma sincronização manual ainda neste dispositivo.";
   const anyConflict = sources.some((source) => !!source.conflict);
-  const v1ToneClass = v1Status?.state === "atencao-necessaria"
-    ? " config-save-status--error"
-    : v1Status?.state === "sincronizando"
-      ? " config-save-status--saving"
-      : "";
-  const v1StatusMarkup = v1Status
-    ? `
-        <div class="v1-sync-status config-save-status${v1ToneClass} v1-sync-status--${esc(v1Status.state)}"
-          data-testid="v1-sync-status" data-state="${esc(v1Status.state)}"
-          role="status" aria-live="${esc(v1Status.ariaLive)}" aria-atomic="true">
-          <strong data-v1-sync-label>${esc(v1Status.label)}</strong>
-          <p data-v1-sync-message>${esc(v1Status.message)}</p>
-        </div>`
-    : "";
-
   return `
     <div class="card config-card" data-testid="sync-center">
       <div class="card-header"><h3><i class="fa fa-arrows-rotate"></i> Central de Sincronização</h3></div>
@@ -693,8 +704,8 @@ function renderQuietSyncCenterCard() {
           ? "Edite normalmente — suas alterações ficam salvas neste dispositivo e são enviadas automaticamente quando há conexão e sessão válida."
           : "Edite normalmente — suas alterações ficam salvas neste dispositivo. Use o botão abaixo para enviar para a nuvem quando quiser."}</div>
 
-        ${v1StatusMarkup}
-        ${renderSimpleRecoveryDrafts(v1Status)}
+        <div data-testid="simple-sync-status-slot">${renderSimpleSyncStatus(v1Status)}</div>
+        <div data-testid="simple-recovery-drafts-slot">${renderSimpleRecoveryDrafts(v1Status)}</div>
         ${v1Status ? `
           <button type="button" class="btn btn-ghost btn-sm" data-action="download-sync-log">
             Baixar diagnóstico de sincronização

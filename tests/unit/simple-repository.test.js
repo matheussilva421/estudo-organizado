@@ -482,6 +482,87 @@ describe('simple document repository', () => {
     }
   });
 
+  it('does_not_discard_a_recovery_draft_while_its_submission_is_still_active', async () => {
+    vi.useFakeTimers();
+    let release;
+    try {
+      const backend = memoryFirestore();
+      backend.writeGate = new Promise(resolve => { release = resolve; });
+      const { instance, recovery, backend: activeBackend } = repository({ backend });
+      const submitted = instance.submit(command());
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(15_001);
+      await expect(submitted).resolves.toMatchObject({ status: 'pending', intentId: 'intent-1' });
+      expect(await recovery.listRecoveryDrafts({ uid: 'user-a' })).toHaveLength(1);
+
+      await expect(instance.discardRecoveryDraft('intent-1'))
+        .rejects.toMatchObject({ code: 'draft-write-pending' });
+      expect(await recovery.listRecoveryDrafts({ uid: 'user-a' })).toHaveLength(1);
+      expect(activeBackend.writes).toHaveLength(1);
+
+      release();
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        if ((await recovery.listRecoveryDrafts({ uid: 'user-a' })).length === 0 &&
+          activeBackend.writes.length === 1 && activeBackend.documents.size === 1) break;
+        await Promise.resolve();
+      }
+      expect(activeBackend.documents.size).toBe(1);
+      expect(await recovery.listRecoveryDrafts({ uid: 'user-a' })).toHaveLength(0);
+      await expect(instance.discardRecoveryDraft('intent-1')).rejects.toThrow(/not found/i);
+    } finally {
+      release?.();
+      vi.useRealTimers();
+    }
+  });
+
+  it('protects the original draft while a conditional reapply is still active', async () => {
+    vi.useFakeTimers();
+    let release;
+    try {
+      const backend = memoryFirestore();
+      backend.writeGate = new Promise(resolve => { release = resolve; });
+      const { instance, recovery } = repository({ backend });
+      await instance.saveRecoveryDraft({
+        uid: 'user-a', generation: 'gen-7', intentId: 'offline-intent', action: 'save-event',
+        conflicts: [{ reason: 'offline-baseline' }], writes: [],
+        recoveryDraft: {
+          pendingWrites: [{ action: 'create', kind: 'eventos', docId: 'ev-offline',
+            data: { id: 'ev-offline', titulo: 'Criado offline' } }],
+          pendingPreconditions: [{ kind: 'eventos', docId: 'ev-offline', expected: null }],
+        },
+      });
+
+      const reapplying = instance.reapplyConditionalOfflineDrafts();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(15_001);
+      await expect(reapplying).resolves.toEqual([expect.objectContaining({ status: 'pending' })]);
+
+      await expect(instance.discardRecoveryDraft('offline-intent'))
+        .rejects.toMatchObject({ code: 'draft-write-pending' });
+      expect((await recovery.listRecoveryDrafts({ uid: 'user-a' }))
+        .some(draft => draft.intentId === 'offline-intent')).toBe(true);
+      release();
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        if (backend.documents.size === 1) break;
+        await Promise.resolve();
+      }
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        if ((await recovery.listRecoveryDrafts({ uid: 'user-a' }))
+          .every(draft => draft.intentId === 'offline-intent')) break;
+        await Promise.resolve();
+      }
+      await expect(instance.discardRecoveryDraft('offline-intent'))
+        .resolves.toMatchObject({ status: 'confirmed', intentId: 'offline-intent' });
+    } finally {
+      release?.();
+      vi.useRealTimers();
+    }
+  });
+
   it('empty_patch_is_a_no_op', async () => {
     const { backend, instance, recovery } = repository();
     await expect(instance.submit(command({

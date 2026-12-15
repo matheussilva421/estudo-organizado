@@ -86,6 +86,8 @@ export async function startSimpleRuntime({
   let projection = null;
   let session = null;
   let bridgeDispose = null;
+  let actionBridge = null;
+  let projectionNeedsApply = false;
   let lastResult = null;
   let recoveryDrafts = [];
   let legacyRecoveryPlan = null;
@@ -129,6 +131,8 @@ export async function startSimpleRuntime({
     }
     bridgeDispose?.();
     bridgeDispose = null;
+    actionBridge = null;
+    projectionNeedsApply = false;
   };
 
   const attach = async (nextUid, epoch) => {
@@ -145,6 +149,20 @@ export async function startSimpleRuntime({
       baseline,
     });
     if (baseline?.complete === true) projection = { ...projection, baselineProof: true };
+    const applyCurrentProjection = () => {
+      if (disposed || !projection || (actionBridge?.hasPending?.() === true)) return false;
+      projectionNeedsApply = false;
+      try {
+        applyState(projectionToState(projection, getState()));
+        return true;
+      } catch (error) {
+        onError?.(error);
+        return false;
+      }
+    };
+    const flushProjection = () => {
+      if (projectionNeedsApply) applyCurrentProjection();
+    };
     for (const kind of SIMPLE_KINDS) {
       subscriptions.push(repository.subscribe(kind, delta => {
         if (disposed || nextUid !== activeUid) return;
@@ -156,23 +174,24 @@ export async function startSimpleRuntime({
           SIMPLE_KINDS.some(expectedKind =>
             previousServerSeen[expectedKind] !== projection.serverSeen[expectedKind]);
         if (result.changedKinds.length > 0 || knowledgeChanged) {
-          try { applyState(projectionToState(projection, getState())); }
-          catch (error) { onError?.(error); }
+          if (!applyCurrentProjection()) projectionNeedsApply = true;
         }
         emitStatus(onStatus, projection, { recoveryDrafts });
         if (getCompleteness(projection).source === 'server') void scanLegacyReturn();
       }));
     }
-    bridgeDispose = installActionBridgeForHarness(createActionBridge({
+    actionBridge = createActionBridge({
       scope: { uid: nextUid, generation: generationId },
       getState,
       getProjection: () => projection,
       repository,
+      onIdle: flushProjection,
       onResult: result => {
         lastResult = result;
         void refreshRecoveryDrafts(result);
       },
-    }));
+    });
+    bridgeDispose = installActionBridgeForHarness(actionBridge);
     void refreshRecoveryDrafts();
   };
 

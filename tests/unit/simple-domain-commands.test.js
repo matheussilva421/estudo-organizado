@@ -218,6 +218,42 @@ describe('simple domain commands', () => {
       .toMatchObject({ action: 'patch', kind: 'meta', docId: 'config' });
   });
 
+  it('add_minutes_is_local_only_until_the_session_is_saved', async () => {
+    const before = createBaseState({ eventos: [createEvento({ id: 'ev-timer', duracao: 60 })] });
+    const after = structuredClone(before);
+    after.eventos[0].duracao = 65;
+    const repository = repositoryDouble();
+    const command = build(before, after, { action: 'add-minutes' });
+
+    expect(command).toMatchObject({ action: 'add-minutes', localOnly: true, writes: [] });
+    await executeCommand(command, repository);
+    expect(repository.submitted).toEqual([]);
+  });
+
+  it('session_save_persists_local_duration_added_through_add_minutes', () => {
+    const remote = createBaseState({
+      eventos: [createEvento({ id: 'ev-timer', duracao: 60, tempoAcumulado: 0 })],
+    });
+    const before = structuredClone(remote);
+    before.eventos[0].duracao = 65;
+    const after = structuredClone(before);
+    after.eventos[0].status = 'estudei';
+    after.eventos[0].dataEstudo = after.eventos[0].data;
+    after.eventos[0].sessao = { tiposEstudo: ['leitura'] };
+
+    const command = build(before, after, {
+      action: 'save-registro-sessao', projection: projectionFor(remote),
+    });
+
+    expect(writesOf(command)).toContainEqual(expect.objectContaining({
+      action: 'patch', kind: 'eventos', docId: 'ev-timer',
+      changes: expect.objectContaining({ duracao: 65 }),
+    }));
+    expect(command.preconditions).not.toEqual(expect.arrayContaining([
+      expect.objectContaining({ paths: expect.arrayContaining(['duracao']) }),
+    ]));
+  });
+
   it('cascade_preserves_unrelated_history', () => {
     const edital = createEdital({ id: 'ed-1', disciplinas: [createDisciplina({ id: 'disc-1' })] });
     const before = createBaseState({

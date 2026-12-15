@@ -19,7 +19,7 @@ const OPERATIONAL_KEYS = new Set([
   'cfRemoteUpdatedAt', 'cfLastSyncAt', 'cfLastError', '_lastUpdated',
   'syncMergeConflicts', 'cfSyncEnabled', 'firestoreSync', 'entitySync',
   'globalSyncPaused', 'manualSyncHistory', 'lastManualSyncResults', 'lastManualSyncAt',
-  'syncPerformance', 'syncHealth', 'lastEnvelopeBytes', '_timerStart', 'cache', 'caches',
+  'syncPerformance', 'syncHealth', 'lastEnvelopeBytes', '_timerStart', '_timerGoalDirty', 'cache', 'caches',
 ]);
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);

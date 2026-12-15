@@ -133,6 +133,15 @@ describe('views/calendar-view.js', () => {
       expect(end.getMonth()).toBe((start.getMonth() - 1 + 12) % 12);
     });
 
+    it('returns to today when offset is 0 after navigating to another month', () => {
+      calendarView.setCalDate(new Date(2026, 0, 15));
+      calendarView.calNavigate(0);
+      const end = calendarView.getCalDate();
+      const today = new Date();
+      expect(end.getFullYear()).toBe(today.getFullYear());
+      expect(end.getMonth()).toBe(today.getMonth());
+    });
+
     it('navigates by 7 days in semana mode', () => {
       calendarView.setCalViewMode('semana');
       const start = new Date(calendarView.getCalDate());

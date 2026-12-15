@@ -45,6 +45,7 @@ import { initializeV1SyncStatus, setV1SyncStatusAuth } from './sync/v1-next/stat
 import { setHideConcluidosCiclo } from './views/ciclo-view.js?v=8.37';
 import { reconcilePrincipalEdital } from './views/editais-crud.js';
 import { syncRetaFinalToEventos } from './logic/reta-final.js';
+import { invalidateDiscCache } from './logic/disc.js';
 import { reconcileDerivedStateOnBoot } from './app/boot-reconciliation.js';
 import { consumeDerivedRecoveryPending } from './store/boot-recovery.js';
 import {
@@ -288,6 +289,10 @@ async function completeInitialization(options = {}) {
           applyState: nextState => {
             const previousEvents = state.eventos;
             setState(nextState);
+            invalidateDiscCache();
+            if (typeof document !== 'undefined') {
+              document.dispatchEvent(new Event('app:invalidateCaches'));
+            }
             if (state.planejamento?.tipo !== 'reta_final') return;
             const agendaChanged = previousEvents.length !== state.eventos.length ||
               previousEvents.some((event, index) => {

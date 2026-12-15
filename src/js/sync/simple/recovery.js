@@ -4,7 +4,7 @@ const RECOVERY_STORE = 'drafts';
 const PRIVATE_FIELDS = new Set([
   'cfToken', 'cloudflareToken', 'token', 'accessToken', 'refreshToken',
   'password', 'credential', 'credentials', 'driveFileId', 'lastSync',
-  '_timerStart', 'firestoreSync', 'entitySync', 'ui', 'uiState',
+  '_timerStart', '_timerGoalDirty', 'firestoreSync', 'entitySync', 'ui', 'uiState',
 ]);
 
 let databasePromise;

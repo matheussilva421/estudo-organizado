@@ -8,7 +8,7 @@ import { listRecoveryDrafts, reconcileRecoveryDraft, saveRecoveryDraft } from '.
 
 const DOMAIN_KINDS = new Set(['editais', 'disciplinas', 'eventos', 'habitos', 'retaFinalBlocos', 'meta', 'tombstones']);
 const WRITE_KINDS = new Set([...DOMAIN_KINDS, 'publicationStaging']);
-const PRIVATE_FIELDS = new Set(['cfToken', 'cloudflareToken', 'token', 'accessToken', 'refreshToken', 'password', 'credential', 'credentials', 'driveFileId', 'lastSync', '_timerStart', 'firestoreSync', 'entitySync', 'ui', 'uiState']);
+const PRIVATE_FIELDS = new Set(['cfToken', 'cloudflareToken', 'token', 'accessToken', 'refreshToken', 'password', 'credential', 'credentials', 'driveFileId', 'lastSync', '_timerStart', '_timerGoalDirty', 'firestoreSync', 'entitySync', 'ui', 'uiState']);
 const inFlight = new Map();
 const ACK_TIMEOUT_MS = 15_000;
 
@@ -259,7 +259,7 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
     return writeOne(command);
   }
 
-  async function submit(input) {
+  async function submit(input, { sourceIntentId = null } = {}) {
     const command = validateCommand(input, scope);
     if (restoreInProgress) {
       return result('rejected', command.intentId, {
@@ -285,7 +285,8 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
     writeRevision += 1;
     let resolvePending;
     const pending = new Promise(resolve => { resolvePending = resolve; });
-    const entry = { fingerprint: JSON.stringify(command), promise: pending, hold: false };
+    const entry = { fingerprint: JSON.stringify(command), intentId: command.intentId,
+      sourceIntentId, promise: pending, hold: false };
     inFlight.set(key, entry);
     activeSubmissions.add(entry);
     void (async () => {
@@ -455,6 +456,13 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
       if (typeof intentId !== 'string' || !intentId) {
         throw new TypeError('A recovery draft intentId is required.');
       }
+      if ([...activeSubmissions].some(entry =>
+        entry.intentId === intentId || entry.sourceIntentId === intentId)) {
+        throw Object.assign(
+          new Error('A gravação original ainda está em andamento; aguarde a confirmação antes de descartar.'),
+          { code: 'draft-write-pending' },
+        );
+      }
       const drafts = await recovery.listRecoveryDrafts({ uid: scope.uid, generation: scope.generation });
       if (!drafts.some(draft => draft.intentId === intentId)) {
         throw new Error('Recovery draft not found for the active account.');
@@ -495,7 +503,7 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
           : { uid: scope.uid, generation: scope.generation, intentId, writes: pendingWrites };
         if (Array.isArray(preconditions) && preconditions.length) retry.preconditions = preconditions;
         let outcome;
-        try { outcome = await submit(retry); }
+        try { outcome = await submit(retry, { sourceIntentId: source.intentId }); }
         catch (error) { outcome = result('rejected', intentId, { error }); }
         if (outcome?.status === 'confirmed') {
           try {

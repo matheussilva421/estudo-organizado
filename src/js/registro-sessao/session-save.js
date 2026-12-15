@@ -413,6 +413,7 @@ export function performSave({
 
   // Save data to event
   ev.status = 'estudei';
+  delete ev._timerGoalDirty;
 
   const editedMins = parseInt(document.getElementById('reg-tempo-mins')?.value, 10);
 

@@ -401,8 +401,13 @@ registerAction('simple-discard-recovery', (el) => {
         renderCurrentView();
         showToast('Rascunho local descartado. Dados da nuvem preservados.', 'success');
         return true;
-      } catch {
-        showToast('Não foi possível descartar o rascunho local.', 'error');
+      } catch (error) {
+        showToast(
+          error?.code === 'draft-write-pending'
+            ? 'A gravação original ainda está em andamento. Aguarde a confirmação antes de descartar.'
+            : 'Não foi possível descartar o rascunho local.',
+          'error',
+        );
         return false;
       }
     },

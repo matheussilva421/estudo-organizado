@@ -48,21 +48,34 @@ async function waitForProjection(getProjection, repository, command) {
 }
 
 /** Create a bounded adapter for one dispatcher action and one simple repository. */
-export function createActionBridge({ scope, getState, getProjection, repository, onResult = null } = {}) {
+export function createActionBridge({ scope, getState, getProjection, repository, onResult = null, onIdle = null } = {}) {
   if (typeof getState !== 'function' || typeof getProjection !== 'function' ||
     !repository || typeof repository.submit !== 'function') {
     throw new TypeError('Action bridge requires state/projection readers and the simple repository.');
   }
 
   let tail = Promise.resolve();
+  const pendingTokens = new Set();
+  let queuedTasks = 0;
+  const notifyIfIdle = () => {
+    if (pendingTokens.size === 0 && queuedTasks === 0 && typeof onIdle === 'function') onIdle();
+  };
   return {
     begin(action) {
       if (!isDomainAction(action)) return null;
-      return { action, beforeState: copyState(getState()) };
+      const token = { action, beforeState: copyState(getState()) };
+      pendingTokens.add(token);
+      return token;
     },
     end(token, { succeeded = true } = {}) {
-      if (!token || !succeeded) return Promise.resolve(null);
+      if (!token) return Promise.resolve(null);
+      if (!pendingTokens.delete(token)) return Promise.resolve(null);
+      if (!succeeded) {
+        notifyIfIdle();
+        return Promise.resolve(null);
+      }
       const afterState = copyState(getState());
+      queuedTasks += 1;
       const run = async () => {
         const command = buildCommand({
           scope,
@@ -80,7 +93,13 @@ export function createActionBridge({ scope, getState, getProjection, repository,
       };
       const task = tail.catch(() => {}).then(run);
       tail = task.then(() => undefined, () => undefined);
-      return task;
+      return task.finally(() => {
+        queuedTasks -= 1;
+        notifyIfIdle();
+      });
+    },
+    hasPending() {
+      return pendingTokens.size > 0 || queuedTasks > 0;
     },
   };
 }

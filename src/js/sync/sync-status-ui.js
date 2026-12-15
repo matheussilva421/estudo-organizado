@@ -2,6 +2,7 @@
 import { state } from "../store.js?v=8.37";
 import { getFirestoreSyncStatus } from "./firestore-sync-engine.js?v=8.37";
 import { buildSyncCenterModel } from "./sync-center.js?v=8.37";
+import { refreshSimpleStatusPanel } from "../views/config/sync-center.js?v=8.37";
 
 /**
  * Sync Status UI — unified topbar pill component.
@@ -490,6 +491,7 @@ function refreshConfigSyncSurface() {
   const syncCenter = document.querySelector('[data-testid="sync-center"]');
   if (!syncCenter) return;
   const model = getCurrentModel();
+  refreshSimpleStatusPanel(syncCenter, model.v1Status || null);
   // Remove resolved conflict panels — when state.config.cfConflict /
   // firestore.conflict is cleared by sync, drop the visual alert if present.
   const firebase = model.sources?.find((s) => s?.id === "firebase");

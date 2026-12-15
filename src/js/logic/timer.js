@@ -243,6 +243,7 @@ export function addTimerMinutes(eventId, minutes) {
     ev.duracaoMinutos = Math.max(0, (ev.duracaoMinutos || 0) + minutes);
   } else {
     ev.duracao = Math.max(0, (ev.duracao || 0) + minutes);
+    ev._timerGoalDirty = true;
   }
   scheduleSave();
   document.dispatchEvent(

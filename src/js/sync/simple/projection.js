@@ -319,6 +319,9 @@ export function projectionToState(projection, localState = {}, { today, forBacku
     const localEvents = new Map((next.eventos || []).map(event => [event.id, event]));
     const remoteEvents = valuesOf(projection, 'eventos').flatMap(event => {
       const local = localEvents.get(event.id);
+      const localTimerGoal = local?._timerGoalDirty === true
+        ? { duracao: local.duracao, _timerGoalDirty: true }
+        : {};
       const localTempo = Number(local?.tempoAcumulado) || 0;
       const remoteTempo = Number(event.tempoAcumulado) || 0;
       // Keep the local agenda until the remote plan can validate its derived
@@ -329,9 +332,10 @@ export function projectionToState(projection, localState = {}, { today, forBacku
       // Timer actions are local-only until the session is saved. Keep the
       // local elapsed time when it is ahead of the server echo, and keep an
       // active timer pinned to the local clock.
-      if (!local?._timerStart && localTempo <= remoteTempo) return event;
+      if (!local?._timerStart && localTempo <= remoteTempo) return { ...event, ...localTimerGoal };
       return {
         ...event,
+        ...localTimerGoal,
         _timerStart: local?._timerStart ?? null,
         tempoAcumulado: Math.max(remoteTempo, localTempo),
       };
