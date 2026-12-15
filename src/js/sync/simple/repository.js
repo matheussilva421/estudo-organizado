@@ -451,6 +451,21 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
     async listRecoveryDrafts() {
       return recovery.listRecoveryDrafts({ uid: scope.uid, generation: scope.generation });
     },
+    async discardRecoveryDraft(intentId) {
+      if (typeof intentId !== 'string' || !intentId) {
+        throw new TypeError('A recovery draft intentId is required.');
+      }
+      const drafts = await recovery.listRecoveryDrafts({ uid: scope.uid, generation: scope.generation });
+      if (!drafts.some(draft => draft.intentId === intentId)) {
+        throw new Error('Recovery draft not found for the active account.');
+      }
+      const outcome = await recovery.reconcileRecoveryDraft(intentId, {
+        uid: scope.uid, status: 'resolved', userConfirmed: true,
+      });
+      if (outcome?.status === 'not-found') throw new Error('Recovery draft not found.');
+      writeRevision += 1;
+      return { status: 'confirmed', intentId };
+    },
     async reapplyConditionalOfflineDrafts(options = {}) {
       return this.reapplyRecoveryDrafts({ ...options, offlineOnly: true });
     },

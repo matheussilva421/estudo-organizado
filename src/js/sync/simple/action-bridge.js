@@ -6,6 +6,47 @@ function copyState(state) {
   return structuredClone(state);
 }
 
+function stableValue(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableValue).join(',')}]`;
+  return `{${Object.keys(value).sort().map(key =>
+    `${JSON.stringify(key)}:${stableValue(value[key])}`).join(',')}}`;
+}
+
+function readPath(value, path) {
+  let current = value;
+  for (const segment of path.split('.')) {
+    if (!current || typeof current !== 'object' || !Object.hasOwn(current, segment)) return undefined;
+    current = current[segment];
+  }
+  return current;
+}
+
+function projectionContainsWrite(projection, write) {
+  const records = projection?.data?.[write.kind];
+  if (!records) return false;
+  const current = records[write.docId];
+  if (write.action === 'delete') return current === undefined;
+  if (current === undefined) return false;
+  if (write.action === 'create') return stableValue(current) === stableValue(write.data);
+  if (write.action !== 'patch') return false;
+  return Object.entries(write.changes || {}).every(([path, value]) =>
+    stableValue(readPath(current, path)) === stableValue(value));
+}
+
+async function waitForProjection(getProjection, repository, command) {
+  if (typeof repository?.confirmPending !== 'function' ||
+      typeof repository?.getWriteRevision !== 'function') return;
+  const writes = Array.isArray(command.writes) ? command.writes : [command];
+  const deadline = Date.now() + 4000;
+  while (Date.now() < deadline) {
+    const projection = getProjection();
+    const pending = writes.some(write => projection?.pendingByKind?.[write.kind] === true);
+    if (!pending && writes.every(write => projectionContainsWrite(projection, write))) return;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+}
+
 /** Create a bounded adapter for one dispatcher action and one simple repository. */
 export function createActionBridge({ scope, getState, getProjection, repository, onResult = null } = {}) {
   if (typeof getState !== 'function' || typeof getProjection !== 'function' ||
@@ -13,23 +54,33 @@ export function createActionBridge({ scope, getState, getProjection, repository,
     throw new TypeError('Action bridge requires state/projection readers and the simple repository.');
   }
 
+  let tail = Promise.resolve();
   return {
     begin(action) {
       if (!isDomainAction(action)) return null;
       return { action, beforeState: copyState(getState()) };
     },
-    async end(token, { succeeded = true } = {}) {
-      if (!token || !succeeded) return null;
-      const command = buildCommand({
-        scope,
-        action: token.action,
-        input: { beforeState: token.beforeState, afterState: copyState(getState()) },
-        projection: getProjection(),
-        origin: 'user',
-      });
-      const result = await executeCommand(command, repository);
-      if (onResult && command) onResult(result, command);
-      return result;
+    end(token, { succeeded = true } = {}) {
+      if (!token || !succeeded) return Promise.resolve(null);
+      const afterState = copyState(getState());
+      const run = async () => {
+        const command = buildCommand({
+          scope,
+          action: token.action,
+          input: { beforeState: token.beforeState, afterState },
+          projection: getProjection(),
+          origin: 'user',
+        });
+        const result = await executeCommand(command, repository);
+        if (result?.status === 'confirmed' && command) {
+          await waitForProjection(getProjection, repository, command);
+        }
+        if (onResult && command) onResult(result, command);
+        return result;
+      };
+      const task = tail.catch(() => {}).then(run);
+      tail = task.then(() => undefined, () => undefined);
+      return task;
     },
   };
 }

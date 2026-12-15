@@ -18,21 +18,45 @@ export const SIMPLE_KINDS = Object.freeze([
 function emitStatus(onStatus, projection, extra = {}) {
   if (typeof onStatus !== 'function' || !projection) return;
   const completeness = getCompleteness(projection);
+  const drafts = Array.isArray(extra.recoveryDrafts) ? extra.recoveryDrafts : [];
+  const result = extra.result || null;
+  const resultStatus = result?.status;
   const pending = projection.expectedKinds.some(kind =>
     projection.pendingByKind?.[kind] === true);
   const errors = projection.expectedKinds.some(kind =>
     projection.errorsByKind?.[kind] === true);
+  const blockingError = errors ? { type: 'simple-listener' }
+    : ['rejected', 'unknown'].includes(resultStatus)
+      ? { type: resultStatus, code: result?.error?.code || resultStatus, message: result?.error?.message || '' }
+      : null;
+  const conflicts = drafts.length ? { count: drafts.length, unresolved: true } : null;
   const status = deriveSimpleStatus({
     completeness,
     localDurable: true,
-    pendingWrites: pending,
-    blockingError: errors ? { type: 'simple-listener' } : null,
-    serverConfirmed: completeness.source === 'server' && !pending && !errors,
+    pendingWrites: pending || resultStatus === 'pending',
+    blockingError,
+    conflicts,
+    serverConfirmed: completeness.source === 'server' && !pending && !errors && drafts.length === 0,
   });
+  const recoveryDrafts = drafts.map(draft => {
+    const source = draft?.command || draft;
+    return {
+      intentId: String(draft?.intentId || ''),
+      action: String(source?.action || 'action'),
+      createdAt: draft?.createdAt || null,
+      conflicts: Array.isArray(source?.conflicts) ? source.conflicts.map(conflict => ({
+        kind: String(conflict?.kind || 'unknown'),
+        docId: String(conflict?.docId || ''),
+        path: conflict?.path ? String(conflict.path) : null,
+        reason: String(conflict?.reason || 'conflict'),
+      })) : [],
+    };
+  }).filter(draft => draft.intentId);
   onStatus({
     ...status,
     completeness,
     ...extra,
+    recoveryDrafts,
   });
 }
 
@@ -63,12 +87,22 @@ export async function startSimpleRuntime({
   let session = null;
   let bridgeDispose = null;
   let lastResult = null;
+  let recoveryDrafts = [];
   let legacyRecoveryPlan = null;
   let legacyRecoveryPromise = null;
   let activeUid = null;
   let activeEpoch = 0;
   const subscriptions = [];
   const setOnline = () => { scope.online = globalThis.navigator?.onLine !== false; };
+  const refreshRecoveryDrafts = async (result = lastResult) => {
+    if (!repository) return [];
+    let drafts = recoveryDrafts;
+    try { drafts = await repository.listRecoveryDrafts(); } catch { /* keep last durable view */ }
+    if (disposed || !projection) return drafts;
+    recoveryDrafts = Array.isArray(drafts) ? drafts : [];
+    emitStatus(onStatus, projection, { recoveryDrafts, ...(result ? { result } : {}) });
+    return recoveryDrafts;
+  };
   globalThis.addEventListener?.('online', setOnline);
   globalThis.addEventListener?.('offline', setOnline);
   const scope = {
@@ -104,6 +138,7 @@ export async function startSimpleRuntime({
       db: services.db,
       scope: { uid: nextUid, generation: generationId, epoch },
     });
+    recoveryDrafts = [];
     projection = createProjection({
       scope: { uid: nextUid, generation: generationId },
       expectedKinds: SIMPLE_KINDS,
@@ -124,7 +159,7 @@ export async function startSimpleRuntime({
           try { applyState(projectionToState(projection, getState())); }
           catch (error) { onError?.(error); }
         }
-        emitStatus(onStatus, projection);
+        emitStatus(onStatus, projection, { recoveryDrafts });
         if (getCompleteness(projection).source === 'server') void scanLegacyReturn();
       }));
     }
@@ -135,9 +170,10 @@ export async function startSimpleRuntime({
       repository,
       onResult: result => {
         lastResult = result;
-        emitStatus(onStatus, projection, { result });
+        void refreshRecoveryDrafts(result);
       },
     }));
+    void refreshRecoveryDrafts();
   };
 
   const scanLegacyReturn = () => {
@@ -158,8 +194,7 @@ export async function startSimpleRuntime({
         if (preserved.preserved > 0) {
           lastResult = { status: 'conflict', recoverable: true,
             legacyReturn: true, preserved: preserved.preserved };
-          emitStatus(onStatus, projection, { result: lastResult,
-            legacyRecovery: plan.summary });
+          await refreshRecoveryDrafts(lastResult);
         }
         return plan;
       } catch (error) {
@@ -201,6 +236,14 @@ export async function startSimpleRuntime({
     toState(localState) { return projection ? projectionToState(projection, localState) : localState; },
     get lastResult() { return lastResult; },
     get legacyRecovery() { return legacyRecoveryPlan; },
+    refreshRecoveryDrafts,
+    async discardRecoveryDraft(intentId) {
+      if (!repository) throw new Error('O ambiente de sincronização ainda não está pronto.');
+      const result = await repository.discardRecoveryDraft(intentId);
+      lastResult = null;
+      await refreshRecoveryDrafts(null);
+      return result;
+    },
     scanLegacyReturn,
     get completeness() { return projection ? getCompleteness(projection) : null; },
     ready,

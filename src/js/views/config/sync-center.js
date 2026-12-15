@@ -628,6 +628,37 @@ function renderSourceAdvancedBlock(source) {
   `;
 }
 
+const SIMPLE_RECOVERY_LABELS = Object.freeze({
+  'toggle-aula-estudada': 'Marcação de aula',
+  'add-assunto': 'Adição de tópico',
+  'add-bulk-aulas': 'Adição de aulas',
+  'save-disc-manager': 'Edição de disciplina',
+  'save-edital': 'Edição de edital',
+  'toggle-assunto': 'Progresso de tópico',
+});
+
+function renderSimpleRecoveryDrafts(status) {
+  const drafts = Array.isArray(status?.recoveryDrafts) ? status.recoveryDrafts : [];
+  if (!drafts.length) return '';
+  return `
+    <div class="sync-conflict-panel" data-testid="simple-recovery-conflicts" role="alert">
+      <div class="sync-conflict-header">
+        <i class="fa fa-triangle-exclamation"></i>
+        <div>
+          <div class="sync-conflict-title">Alterações locais preservadas</div>
+          <div class="sync-conflict-sub">${drafts.length} alteração(ões) local(is) não confirmada(s) no Firestore. Revise ou descarte o rascunho; o estado atual da nuvem permanece preservado.</div>
+        </div>
+      </div>
+      <div class="sync-conflict-actions">
+        ${drafts.map(draft => `
+          <div class="flex flex-between gap-sm" data-recovery-draft="${esc(draft.intentId)}">
+            <span>${esc(SIMPLE_RECOVERY_LABELS[draft.action] || draft.action)}</span>
+            <button type="button" class="btn btn-outline btn-sm" data-action="simple-discard-recovery" data-intent-id="${esc(draft.intentId)}">Descartar rascunho</button>
+          </div>`).join('')}
+      </div>
+    </div>`;
+}
+
 function renderQuietSyncCenterCard() {
   const model = buildCurrentSyncCenterModel();
   const v1Status = model.v1Status || null;
@@ -663,6 +694,7 @@ function renderQuietSyncCenterCard() {
           : "Edite normalmente — suas alterações ficam salvas neste dispositivo. Use o botão abaixo para enviar para a nuvem quando quiser."}</div>
 
         ${v1StatusMarkup}
+        ${renderSimpleRecoveryDrafts(v1Status)}
         ${v1Status ? `
           <button type="button" class="btn btn-ghost btn-sm" data-action="download-sync-log">
             Baixar diagnóstico de sincronização

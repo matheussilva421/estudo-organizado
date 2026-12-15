@@ -21,4 +21,25 @@ describe('simple status snapshot', () => {
       state: 'atencao-necessaria', ariaLive: 'assertive', pendingCount: 0, conflictCount: 0,
     });
   });
+
+  it('surfaces unresolved recovery drafts without copying academic values', () => {
+    setSimpleStatusSnapshot({
+      state: 'attention', label: 'Atenção necessária', detail: 'Há alterações em conflito.',
+      conflicts: { count: 1 },
+      recoveryDrafts: [{
+        intentId: 'simple_1', action: 'toggle-aula-estudada', createdAt: '2026-12-15T12:00:00.000Z',
+        conflicts: [{ kind: 'disciplinas', docId: 'disc_1', path: 'aulas', reason: 'same-field-edit', local: 'PRIVATE' }],
+        command: { private: 'PRIVATE' },
+      }],
+    });
+    const snapshot = getSimpleStatusSnapshot();
+    expect(snapshot).toMatchObject({
+      state: 'atencao-necessaria', conflictCount: 1,
+      recoveryDrafts: [{
+        intentId: 'simple_1', action: 'toggle-aula-estudada',
+        conflicts: [{ kind: 'disciplinas', docId: 'disc_1', path: 'aulas', reason: 'same-field-edit' }],
+      }],
+    });
+    expect(JSON.stringify(snapshot)).not.toContain('PRIVATE');
+  });
 });

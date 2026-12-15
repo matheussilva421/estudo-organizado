@@ -267,6 +267,66 @@ describe('simple domain commands', () => {
     dispose();
   });
 
+  it('queues consecutive same-tab actions until the previous projection is applied', async () => {
+    const disc = assuntos => createDisciplina({ id: 'disc-rapid', assuntos, aulas: [] });
+    const state = assuntos => createBaseState({
+      editais: [createEdital({ id: 'ed-rapid', disciplinas: [disc(assuntos)] })],
+    });
+    const s0 = state([]);
+    const s1 = state([{ id: 'ass-rapid-1', nome: 'Tópico 1', concluido: false, revisoesFetas: [], adiamentos: 0, linkedAulaIds: [] }]);
+    const s2 = state([...s1.editais[0].disciplinas[0].assuntos, { id: 'ass-rapid-2', nome: 'Tópico 2', concluido: false, revisoesFetas: [], adiamentos: 0, linkedAulaIds: [] }]);
+    let current = s0;
+    let projection = projectionFor(s0);
+    let releaseFirst;
+    const firstGate = new Promise(resolve => { releaseFirst = resolve; });
+    const submitted = [];
+    const repository = {
+      getWriteRevision: () => submitted.length,
+      async confirmPending() { return { status: 'confirmed' }; },
+      async submit(command) {
+        submitted.push(command);
+        if (submitted.length === 1) {
+          await firstGate;
+          return { status: 'confirmed', intentId: command.intentId };
+        }
+        const checks = command.preconditions || [];
+        for (const check of checks) {
+          const remote = projection.data?.[check.kind]?.[check.docId];
+          for (const path of check.paths || []) {
+            const read = value => path.split('.').reduce((acc, key) => acc?.[key], value);
+            if (JSON.stringify(read(remote)) !== JSON.stringify(read(check.expected))) {
+              return { status: 'conflict', intentId: command.intentId, conflicts: check };
+            }
+          }
+        }
+        if (submitted.length === 2) projection = projectionFor(s2);
+        return { status: 'confirmed', intentId: command.intentId };
+      },
+    };
+    const bridge = createActionBridge({
+      scope,
+      getState: () => current,
+      getProjection: () => projection,
+      repository,
+    });
+
+    const firstToken = bridge.begin('add-assunto');
+    current = s1;
+    const first = bridge.end(firstToken);
+    const secondToken = bridge.begin('add-assunto');
+    current = s2;
+    const second = bridge.end(secondToken);
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(submitted).toHaveLength(1);
+    projection = projectionFor(s1);
+    releaseFirst();
+    await first;
+    await second;
+    expect(submitted).toHaveLength(2);
+    expect(submitted[1].preconditions[0]).toMatchObject({ kind: 'disciplinas', docId: 'disc-rapid', paths: ['assuntos'] });
+  });
+
   it('no_action_bridge_means_no_write', async () => {
     const before = createBaseState();
     const repository = repositoryDouble();

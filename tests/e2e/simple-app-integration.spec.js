@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { doc, setDoc } from 'firebase/firestore';
 import { createSingleEventState, createV1T11Harness } from './v1-next-t11-harness.js';
 import { normalizeStateRecords } from '../../src/js/sync/simple/domain-commands.js';
-import { createBaseState, createEvento } from '../helpers/state-builders.js';
+import { createBaseState, createDisciplina, createEdital, createEvento } from '../helpers/state-builders.js';
 
 const PROJECT_ID = 'demo-estudo-v1-simple-app';
 const GENERATION = 'gen_simple_app';
@@ -325,6 +325,68 @@ test.describe('simple runtime UI integration', () => {
       await expect.poll(() => page.evaluate(() => window.state.eventos?.length), {
         timeout: 30_000,
       }).toBe(140);
+    } finally {
+      await session.context.close();
+    }
+  });
+
+  test('serializes rapid same-tab discipline edits without losing a confirmed projection', async ({ browser }) => {
+    test.setTimeout(120_000);
+    const email = nextEmail();
+    const password = 'simple-app-password';
+    const account = await signUp(email, password);
+    const state = createBaseState({
+      schemaVersion: 12,
+      editais: [createEdital({ id: 'ed_rapid', nome: 'Edital rápido', disciplinas: [
+        createDisciplina({ id: 'disc_rapid', nome: 'Disciplina rápida', assuntos: [], aulas: [] }),
+      ] })],
+    });
+    await seedSimple(account.localId, state);
+    const session = await openSimpleApp(browser, {
+      email, password, uid: account.localId, expectedEventId: null,
+    });
+    try {
+      const { page } = session;
+      await page.locator('#sidebar [data-view="editais"]').click();
+      await page.locator('[data-action="open-disc-manager"][data-disc-id="disc_rapid"]:visible').click();
+      await page.locator('#new-assunto-nome').fill('Tópico rápido');
+      await page.locator('[data-action="add-assunto"]:visible').click();
+      await page.locator('[data-action="switch-manager-tab"][data-tab="aulas"]:visible').click();
+      await page.locator('#new-aula-bulk').fill('Aula rápida 1\nAula rápida 2');
+      await page.locator('[data-action="add-bulk-aulas"]:visible').click();
+      await page.locator('#tab-manager-aulas input[data-action="toggle-aula-estudada"]:visible').first().check();
+      await page.locator('#dm-nome').fill('Disciplina rápida editada');
+      await page.locator('[data-action="save-disc-manager"]:visible').click();
+      await page.locator('#modal-disc-manager').waitFor({ state: 'hidden' });
+
+      await expect.poll(() => page.evaluate(async ({ uid, generation }) => {
+        const sdk = await import('/vendor/firebase-client.bundle.js?v=8.37');
+        const db = window.EstudoApp.simpleRuntime.session.db;
+        const snap = await sdk.getDocFromServer(sdk.doc(
+          db, 'users', uid, 'v1SimpleNamespaces', generation, 'disciplinas', 'disc_rapid'));
+        const data = snap.exists() ? snap.data() : null;
+        return data && {
+          nome: data.nome, assuntos: data.assuntos?.length,
+          aulas: data.aulas?.length, primeiraEstudada: data.aulas?.[0]?.estudada === true,
+        };
+      }, { uid: account.localId, generation: GENERATION }), { timeout: 30_000 }).toEqual({
+        nome: 'Disciplina rápida editada', assuntos: 1, aulas: 2, primeiraEstudada: true,
+      });
+      await expect.poll(() => page.evaluate(async () =>
+        (await window.EstudoApp.simpleRuntime.repository.listRecoveryDrafts()).length), {
+        timeout: 10_000,
+      }).toBe(0);
+      await page.reload();
+      await expect.poll(() => page.evaluate(() => {
+        const disc = window.state.editais.flatMap(e => e.disciplinas || [])
+          .find(item => item.id === 'disc_rapid');
+        return disc && {
+          nome: disc.nome, assuntos: disc.assuntos?.length,
+          aulas: disc.aulas?.length, primeiraEstudada: disc.aulas?.[0]?.estudada === true,
+        };
+      }), { timeout: 30_000 }).toEqual({
+        nome: 'Disciplina rápida editada', assuntos: 1, aulas: 2, primeiraEstudada: true,
+      });
     } finally {
       await session.context.close();
     }

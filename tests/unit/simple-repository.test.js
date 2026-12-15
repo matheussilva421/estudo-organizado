@@ -18,7 +18,8 @@ function memoryRecovery(backing = new Map()) {
       backing.set(key, { uid: command.uid, intentId: command.intentId, command });
     },
     async reconcileRecoveryDraft(intentId, evidence) {
-      if (evidence?.status === 'acknowledged') {
+      if (evidence?.status === 'acknowledged' ||
+          (evidence?.status === 'resolved' && evidence?.userConfirmed === true)) {
         for (const [key, draft] of backing) {
           if (draft.intentId === intentId) backing.delete(key);
         }
@@ -591,6 +592,25 @@ describe('simple document repository', () => {
 
     expect([...backend.documents.values()]).toEqual([{ id: 'event-1', title: 'Domain data' }]);
     expect(recovery.saved[0].data).toEqual({ id: 'event-1', title: 'Domain data' });
+  });
+
+  it('discards only the explicitly selected recovery draft without remote writes', async () => {
+    const { backend, instance } = repository();
+    await instance.saveRecoveryDraft({
+      uid: 'user-a', generation: 'gen-7', intentId: 'draft-to-discard',
+      action: 'toggle-aula-estudada', conflicts: [{ reason: 'same-field-edit' }], writes: [],
+    });
+    await instance.saveRecoveryDraft({
+      uid: 'user-a', generation: 'gen-7', intentId: 'draft-to-keep',
+      action: 'save-edital', conflicts: [{ reason: 'same-field-edit' }], writes: [],
+    });
+
+    await expect(instance.discardRecoveryDraft('draft-to-discard')).resolves.toEqual({
+      status: 'confirmed', intentId: 'draft-to-discard',
+    });
+    expect((await instance.listRecoveryDrafts()).map(draft => draft.intentId)).toEqual(['draft-to-keep']);
+    expect(backend.writes).toEqual([]);
+    await expect(instance.discardRecoveryDraft('missing')).rejects.toThrow(/not found/i);
   });
 
   it('preserves_conflict_draft_without_remote_write', async () => {

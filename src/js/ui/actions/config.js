@@ -389,6 +389,26 @@ registerAction('simple-cloudflare-backup', async () => {
   renderCurrentView();
   return result;
 });
+registerAction('simple-discard-recovery', (el) => {
+  const intentId = el?.dataset?.intentId;
+  const runtime = globalThis.window?.EstudoApp?.simpleRuntime;
+  if (!intentId || typeof runtime?.discardRecoveryDraft !== 'function') return false;
+  return showConfirm(
+    'Descartar este rascunho local não confirmado? O estado atual do Firestore será preservado e esta alteração local não será reaplicada.',
+    async () => {
+      try {
+        await runtime.discardRecoveryDraft(intentId);
+        renderCurrentView();
+        showToast('Rascunho local descartado. Dados da nuvem preservados.', 'success');
+        return true;
+      } catch {
+        showToast('Não foi possível descartar o rascunho local.', 'error');
+        return false;
+      }
+    },
+    { danger: true, label: 'Descartar rascunho', title: 'Descartar alteração local' },
+  );
+});
 registerAction('download-sync-log', async () => {
   setSyncPopoverOpen(false);
   try {
