@@ -505,5 +505,7 @@ describe('simple domain action allowlist', () => {
     expect(isDomainAction('clear-ciclo-events')).toBe(true);
     expect(isDomainAction('rf-quick-mark')).toBe(true);
     expect(isDomainAction('run-lesson-mapper')).toBe(true);
+    expect(isDomainAction('toggle-aula-dashboard')).toBe(true);
+    expect(isDomainAction('excluir-analise-banca')).toBe(true);
   });
 });

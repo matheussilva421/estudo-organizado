@@ -433,8 +433,8 @@ export async function executeCommand(command, repository) {
 
 const ACTION_PREFIXES = [
   'save-', 'delete-', 'archive-', 'unarchive-', 'edit-', 'pw-', 'rf-editor-', 'rf-plan-',
-  'rf-quick-mark', 'add-assunto', 'add-bulk-aulas', 'toggle-aula-estudada', 'mark-studied',
-  'run-lesson-mapper',
+  'rf-quick-mark', 'add-assunto', 'add-bulk-aulas', 'toggle-aula-estudada', 'toggle-aula-dashboard',
+  'mark-studied', 'run-lesson-mapper', 'excluir-analise-banca',
   'move-edital', 'make-edital-principal', 'iniciar-etapa-planejamento', 'move-ciclo-seq',
   'edit-ciclo-seq-hours', 'recomecar-ciclo', 'zerar-ciclos-counter', 'apply-banca-ranking',
   'save-match-correction', 'append-revision', 'save-edital',
