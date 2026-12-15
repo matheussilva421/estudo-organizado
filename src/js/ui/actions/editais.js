@@ -79,14 +79,13 @@ registerAction('save-edital', (el) => {
 registerAction('delete-edital', (el) => {
   const editalId = el.dataset.editalId;
   if (editalId) {
-    showConfirm(
+    return showConfirm(
       'Excluir este edital PERMANENTEMENTE?\nIsto APAGA as estatísticas e o progresso deste edital (as sessões perdem o vínculo). Para manter os dados, prefira Arquivar.',
-      () => {
-        deleteEdital(editalId);
-      },
+      () => deleteEdital(editalId),
       { label: 'Excluir definitivamente', danger: true }
     );
   }
+  return false;
 });
 registerAction('archive-edital', () => {
   // Arquivar o principal exige definir o sucessor (promover um arquivado ou

@@ -428,15 +428,13 @@ export function restoreBackupFromSelectedSource() {
 }
 
 export function clearAllData() {
-  showConfirm(
+  return showConfirm(
     '⚠️ Apagar TODOS os dados permanentemente?\n\nEditais, eventos, hábitos e configurações serão removidos.\n\nEsta ação é irreversível.',
-    () => {
-      showConfirm('Última confirmação: isso não pode ser desfeito.', () => clearData(), {
+    () => showConfirm('Última confirmação: isso não pode ser desfeito.', () => clearData(), {
         danger: true,
         label: 'Apagar tudo definitivamente',
         title: '⚠️ Confirmação final',
-      });
-    },
+      }),
     { danger: true, label: 'Continuar com exclusão', title: '⚠️ Apagar todos os dados' }
   );
 }

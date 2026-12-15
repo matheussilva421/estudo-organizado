@@ -32,6 +32,7 @@ import {
 } from '../state/dashboard-context.js?v=8.37';
 import { initDiscDashboardChart, renderDisciplinaDashboard } from './dashboard-view.js';
 import { COLORS, DISC_ICONS } from './editais/shared-state.js';
+import { runUserIntent } from '../sync/simple/action-bridge.js?v=8.37';
 
 function captureDashboardScroll() {
   const tab = getActiveDashboardTab() || 'topicos';
@@ -432,9 +433,11 @@ export function openEditalSuccessorModal() {
     if (val === '__new__') {
       openEditaModal(null);
     } else if (val) {
-      makeEditalPrincipal(val);
-      renderCurrentView();
-      showToast('Edital arquivado. Novo principal definido.', 'success');
+      runUserIntent('archive-edital', () => {
+        makeEditalPrincipal(val);
+        renderCurrentView();
+        showToast('Edital arquivado. Novo principal definido.', 'success');
+      });
     }
   };
   openModal('modal-prompt');

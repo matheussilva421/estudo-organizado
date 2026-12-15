@@ -392,6 +392,96 @@ test.describe('simple runtime UI integration', () => {
     }
   });
 
+  test('deletes an edital through both confirmations and keeps it deleted after reload', async ({ browser }) => {
+    const email = nextEmail();
+    const password = 'simple-app-password';
+    const account = await signUp(email, password);
+    const state = createBaseState({
+      schemaVersion: 12,
+      editais: [createEdital({ id: 'ed_delete', nome: 'Edital para excluir', disciplinas: [
+        createDisciplina({ id: 'disc_delete', nome: 'Disciplina para excluir', assuntos: [], aulas: [] }),
+      ] })],
+    });
+    await seedSimple(account.localId, state);
+    const session = await openSimpleApp(browser, {
+      email, password, uid: account.localId, expectedEventId: null,
+    });
+    try {
+      const { page } = session;
+      await page.locator('#sidebar [data-view="editais"]').click();
+      await page.locator('[data-action="delete-edital"][data-edital-id="ed_delete"]:visible').click();
+      await expect(page.locator('#modal-confirm')).toHaveClass(/open/);
+      await page.locator('#confirm-ok-btn').click();
+      await expect(page.locator('#confirm-title')).toHaveText('Excluir edital');
+      await page.locator('#confirm-ok-btn').click();
+
+      await expect.poll(() => page.evaluate(async ({ uid, generation }) => {
+        const sdk = await import('/vendor/firebase-client.bundle.js?v=8.37');
+        const db = window.EstudoApp.simpleRuntime.session.db;
+        const snap = await sdk.getDocFromServer(sdk.doc(
+          db, 'users', uid, 'v1SimpleNamespaces', generation, 'editais', 'ed_delete'));
+        return snap.exists();
+      }, { uid: account.localId, generation: GENERATION }), { timeout: 20_000 }).toBe(false);
+      await page.reload();
+      await expect.poll(() => page.evaluate(() =>
+        window.EstudoApp?.simpleRuntime?.completeness?.complete === true &&
+        window.state.editais.length), { timeout: 30_000 }).toBe(0);
+      await expect.poll(() => page.evaluate(async () =>
+        (await window.EstudoApp.simpleRuntime.repository.listRecoveryDrafts()).length)).toBe(0);
+    } finally {
+      await session.context.close();
+    }
+  });
+
+  test('archives the active edital by promoting an archived successor and persists both sides', async ({ browser }) => {
+    const email = nextEmail();
+    const password = 'simple-app-password';
+    const account = await signUp(email, password);
+    const state = createBaseState({
+      schemaVersion: 12,
+      editais: [
+        createEdital({ id: 'ed_archived', nome: 'Sucessor arquivado', arquivado: true, arquivadoEm: '2026-10-01T10:00:00.000Z' }),
+        createEdital({ id: 'ed_active', nome: 'Principal ativo', arquivado: false, arquivadoEm: null }),
+      ],
+    });
+    await seedSimple(account.localId, state);
+    const session = await openSimpleApp(browser, {
+      email, password, uid: account.localId, expectedEventId: null,
+    });
+    try {
+      const { page } = session;
+      await page.locator('#sidebar [data-view="editais"]').click();
+      await page.locator('[data-action="archive-edital"][data-edital-id="ed_active"]:visible').click();
+      await expect(page.locator('#prompt-successor-select')).toBeVisible();
+      await page.locator('#prompt-successor-select').selectOption('ed_archived');
+      await page.locator('#modal-prompt-save').click();
+
+      await expect.poll(() => page.evaluate(async ({ uid, generation }) => {
+        const sdk = await import('/vendor/firebase-client.bundle.js?v=8.37');
+        const db = window.EstudoApp.simpleRuntime.session.db;
+        const read = async id => {
+          const snap = await sdk.getDocFromServer(sdk.doc(db, 'users', uid,
+            'v1SimpleNamespaces', generation, 'editais', id));
+          return snap.exists() ? snap.data() : null;
+        };
+        const [active, archived] = await Promise.all([read('ed_active'), read('ed_archived')]);
+        return { activeArchived: active?.arquivado === true && Boolean(active?.arquivadoEm),
+          successorActive: archived?.arquivado === false && archived?.arquivadoEm === null };
+      }, { uid: account.localId, generation: GENERATION }), { timeout: 20_000 }).toEqual({
+        activeArchived: true, successorActive: true,
+      });
+      await page.reload();
+      await expect.poll(() => page.evaluate(() => {
+        if (window.EstudoApp?.simpleRuntime?.completeness?.complete !== true) return null;
+        const active = window.state.editais.find(e => e.id === 'ed_active');
+        const successor = window.state.editais.find(e => e.id === 'ed_archived');
+        return { activeArchived: active?.arquivado === true, successorActive: successor?.arquivado === false };
+      }), { timeout: 30_000 }).toEqual({ activeArchived: true, successorActive: true });
+    } finally {
+      await session.context.close();
+    }
+  });
+
   test('sends a verified backup through the immutable local Worker button', async ({ browser }) => {
     const email = nextEmail();
     const password = 'simple-app-password';

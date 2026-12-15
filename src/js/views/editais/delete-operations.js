@@ -93,7 +93,7 @@ export function deleteDisc(editaId, discId) {
 export function deleteEdital(editaId) {
   const edital = state.editais.find((e) => e.id === editaId);
   const nome = edital ? edital.nome : 'edital';
-  showConfirm(
+  return showConfirm(
     `Excluir "${nome}" completamente ?
 
       Todos os grupos, disciplinas e assuntos serão removidos.Esta ação não pode ser desfeita.`,
