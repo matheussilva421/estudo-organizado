@@ -305,6 +305,10 @@ export function buildCommand({ scope: inputScope, intentId: suppliedIntentId, ac
       const before = beforeKind[docId];
       const after = afterKind[docId];
       const current = remoteKind[docId];
+      // O cronômetro livre é estado local efêmero (Policy D): selecionar
+      // disciplina/meta não viaja ao Firestore e o reset após salvar a sessão
+      // não pode colidir com o baseline remoto nem gerar escrita indevida.
+      if (action === 'save-registro-sessao' && kind === 'meta' && docId === 'cronoLivre') continue;
       if (recordsEqual(before, after)) continue;
 
       if (after === undefined) {

@@ -232,6 +232,24 @@ describe('registro-sessao.js', () => {
 
       expect(store.state.eventos).toHaveLength(0);
     });
+
+    it('captures elapsed free-timer time and resumes the running timer after cancel', () => {
+      const startTime = Date.now() - 5000;
+      store.setState(createBaseState({
+        cronoLivre: { _timerStart: startTime, tempoAcumulado: 2 },
+      }));
+      logic.timerIntervals['crono_livre'] = { _mock: true };
+
+      registroSessao.openRegistroSessao('crono_livre');
+      expect(store.state.cronoLivre._timerStart).toBeNull();
+      expect(store.state.cronoLivre.tempoAcumulado).toBeGreaterThanOrEqual(7);
+      expect(logic.timerIntervals['crono_livre']).toBeUndefined();
+
+      registroSessao.cancelRegistro();
+      expect(store.state.cronoLivre._timerStart).toBe(startTime);
+      expect(store.state.cronoLivre.tempoAcumulado).toBe(2);
+      expect(logic.timerIntervals['crono_livre']).toBeTruthy();
+    });
   });
 
   describe('discardTimerUI', () => {

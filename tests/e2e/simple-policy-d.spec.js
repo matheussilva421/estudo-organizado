@@ -166,3 +166,83 @@ test('Policy D keeps add-minutes local until the session is explicitly saved', a
     await harness.cleanup();
   }
 });
+
+test('Policy D preserves a free-timer session and resumes its clock after cancel', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const harness = await createSimpleAppHarness({ projectId: PROJECT_ID });
+  let session;
+  try {
+    const email = nextSimpleEmail('simple-policy-d-free-timer');
+    const account = await signUpSimpleUser(email, PASSWORD, PROJECT_ID);
+    const state = createE2EState();
+    state.schemaVersion = 12;
+    await harness.seed({ uid: account.localId, generationId: GENERATION, state });
+    session = await harness.open(browser, {
+      email, password: PASSWORD, uid: account.localId, generationId: GENERATION,
+    });
+    const { page } = session;
+    await page.locator('#sidebar .nav-item[data-view="cronometro"]').click();
+    await page.locator('[data-action="set-crono-livre-disc"]:visible').selectOption('disc_1');
+    await page.locator('[data-action="set-crono-livre-ass"]:visible').selectOption('ass_1');
+    const freeTimer = page.locator(
+      '#main-content [data-action="toggle-timer"][data-event-id="crono_livre"]:visible',
+    );
+    await freeTimer.click();
+    await expect.poll(() => page.evaluate(() =>
+      Boolean(window.state.cronoLivre?._timerStart))).toBe(true);
+
+    // Abrir e cancelar restaura o relógio em execução, sem gravar no Firestore.
+    await page.waitForTimeout(1300);
+    await page.locator('#main-content [data-action="mark-studied"][data-event-id="crono_livre"]:visible').click();
+    const registration = page.locator('#modal-registro-sessao');
+    await expect(registration).toBeVisible();
+    await registration.locator('[data-action="close-modal"]').click();
+    await expect(registration).not.toBeVisible();
+    await expect.poll(() => page.evaluate(() =>
+      Boolean(window.state.cronoLivre?._timerStart))).toBe(true);
+    const timerTextBefore = await page.locator('#crono-main-timer').innerText();
+    await page.waitForTimeout(1500);
+    await expect.poll(() => page.locator('#crono-main-timer').innerText()).not.toBe(timerTextBefore);
+    expect(await page.evaluate(async () =>
+      (await window.EstudoApp.simpleRuntime.repository.listRecoveryDrafts()).length)).toBe(0);
+
+    await page.locator('#main-content [data-action="mark-studied"][data-event-id="crono_livre"]:visible').click();
+    await expect(registration).toBeVisible();
+    await registration.locator('[data-action="toggle-study-type"][data-tipo="leitura"]').click();
+    await registration.locator('[data-action="save-registro-sessao"]').click();
+    await expect(registration).not.toBeVisible();
+    await expect.poll(() => page.evaluate(() => {
+      const event = window.state.eventos.find(item => item.tipoInfo === 'Sessão Livre');
+      return event ? { id: event.id, tempoAcumulado: event.tempoAcumulado, discId: event.discId, assId: event.assId } : null;
+    }), { timeout: 10_000 }).toMatchObject({ discId: 'disc_1', assId: 'ass_1' });
+    const saved = await page.evaluate(() =>
+      window.state.eventos.find(item => item.tipoInfo === 'Sessão Livre'));
+    expect(saved.tempoAcumulado).toBeGreaterThanOrEqual(2);
+    const readRemote = () => harness.readSimpleDoc(page, {
+      uid: account.localId, generationId: GENERATION, kind: 'eventos', id: saved.id,
+    });
+    let remoteSnapshot = null;
+    await expect.poll(async () => {
+      const remote = await readRemote();
+      if (remote) remoteSnapshot = remote;
+      return remote ? {
+        status: remote.status, discId: remote.discId, assId: remote.assId,
+        tempoAcumulado: remote.tempoAcumulado,
+      } : null;
+    }, { timeout: 20_000 }).toMatchObject({
+      status: 'estudei', discId: 'disc_1', assId: 'ass_1', tempoAcumulado: expect.any(Number),
+    });
+    expect(remoteSnapshot?.tempoAcumulado).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => page.evaluate(async () =>
+      (await window.EstudoApp.simpleRuntime.repository.listRecoveryDrafts()).length)).toBe(0);
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(id =>
+      window.EstudoApp?.simpleRuntime?.completeness?.source === 'server' &&
+      window.state?.eventos?.some(event => event.id === id && event.status === 'estudei' &&
+        event.tempoAcumulado >= 2), saved.id, { timeout: 30_000 });
+  } finally {
+    await session?.context.close();
+    await harness.cleanup();
+  }
+});

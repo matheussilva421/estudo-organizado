@@ -244,6 +244,26 @@ describe('simple domain commands', () => {
     expect(repository.drafts).toEqual([]);
   });
 
+  it('saves a free-timer session without a false cronoLivre metadata conflict', () => {
+    const remote = createBaseState({
+      cronoLivre: { tempoAcumulado: 0, discId: '', assId: null },
+    });
+    const before = structuredClone(remote);
+    before.cronoLivre = { tempoAcumulado: 0, discId: 'disc_1', assId: 'ass_1' };
+    const after = structuredClone(before);
+    after.cronoLivre = { _timerStart: null, tempoAcumulado: 0 };
+    after.eventos.push(createEvento({ id: 'ev-free', status: 'estudei', discId: 'disc_1', assId: 'ass_1', tempoAcumulado: 7 }));
+
+    const command = build(before, after, {
+      action: 'save-registro-sessao', projection: projectionFor(remote),
+    });
+
+    expect(command.conflicts).toBeUndefined();
+    expect(writesOf(command)).toEqual([
+      expect.objectContaining({ action: 'create', kind: 'eventos', docId: 'ev-free' }),
+    ]);
+  });
+
   it('session_save_persists_local_duration_added_through_add_minutes', () => {
     const remote = createBaseState({
       eventos: [createEvento({ id: 'ev-timer', duracao: 60, tempoAcumulado: 0 })],

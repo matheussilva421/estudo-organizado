@@ -8,6 +8,7 @@ import { state, scheduleSave } from './store.js?v=8.37';
 import {
   getDisc,
   getElapsedSeconds,
+  startTimerForEvent,
   _pomodoroMode,
   timerIntervals,
   discardTimer,
@@ -184,7 +185,8 @@ export function updateTopicoField(idx, field, value) {
 export function openRegistroSessao(eventId) {
   let ev = null;
   if (eventId === 'crono_livre') {
-    ev = { ...state.cronoLivre, id: 'crono_livre', sessao: {} };
+    if (!state.cronoLivre) state.cronoLivre = { _timerStart: null, tempoAcumulado: 0 };
+    ev = state.cronoLivre;
   } else {
     ev = state.eventos.find((e) => e.id === eventId);
     if (!ev) {
@@ -213,31 +215,35 @@ export function openRegistroSessao(eventId) {
     _sessionStartTime = new Date(_sessionEndTime.getTime() - totalSecs * 1000);
   }
 
-  _currentEv = ev;
+  // A visão de renderização do cronômetro livre precisa de id/sessao, mas o
+  // objeto real de estado precisa receber a parada do relógio e o tempo
+  // decorrido para o salvamento e o cancelamento restaurarem o mesmo valor.
+  const renderEv = eventId === 'crono_livre' ? { ...ev, id: 'crono_livre', sessao: {} } : ev;
+  _currentEv = renderEv;
   _currentEventId = eventId;
-  _selectedTipos = ev.sessao?.tiposEstudo || [];
-  _selectedMateriais = ev.sessao?.materiais || [];
+  _selectedTipos = renderEv.sessao?.tiposEstudo || [];
+  _selectedMateriais = renderEv.sessao?.materiais || [];
   _sessionMode = _pomodoroMode ? 'pomodoro' : 'cronometro';
   // Multi-tópico: reedição carrega topicos[] existentes; sessão antiga
   // (estudei com escalares) converte em lista de 1 item. Sessão nova começa
   // vazia (caminho legado até o usuário adicionar itens).
   _sessionTopicos =
-    (Array.isArray(ev.sessao?.topicos) && ev.sessao.topicos.length > 0) ||
-    ev.status === 'estudei'
-      ? normalizeSessionTopics(ev)
+    (Array.isArray(renderEv.sessao?.topicos) && renderEv.sessao.topicos.length > 0) ||
+    renderEv.status === 'estudei'
+      ? normalizeSessionTopics(renderEv)
       : [];
   // Evento da Reta Final: pré-preenche a lista com os tópicos do bloco.
-  if (_sessionTopicos.length === 0 && ev.rfBlocoId) {
-    const bloco = state.planejamento?.retaFinal?.blocos?.find((b) => b.id === ev.rfBlocoId);
+  if (_sessionTopicos.length === 0 && renderEv.rfBlocoId) {
+    const bloco = state.planejamento?.retaFinal?.blocos?.find((b) => b.id === renderEv.rfBlocoId);
     _sessionTopicos = buildTopicosFromRetaFinalBloco(bloco);
   }
-  _sessionTopicosDiscId = ev.discId || '';
+  _sessionTopicosDiscId = renderEv.discId || '';
 
   // Build and render the form via sub-module
   const body = document.getElementById('modal-registro-body');
   if (body) {
     body.innerHTML = renderRegistroForm({
-      ev,
+      ev: renderEv,
       sessionStartTime: _sessionStartTime,
       sessionEndTime: _sessionEndTime,
       sessionMode: _sessionMode,
@@ -253,21 +259,21 @@ export function openRegistroSessao(eventId) {
   // form acabou de ser montado acima; adiar (setTimeout) abre janela de
   // corrida em que onDisciplinaChange repopula #reg-assunto e descarta uma
   // seleção que o usuário já tenha feito.
-  if (ev.discId) {
+  if (renderEv.discId) {
     const discSelect = document.getElementById('reg-disciplina');
     if (discSelect) {
-      discSelect.value = ev.discId;
+      discSelect.value = renderEv.discId;
       onDisciplinaChange();
-      if (ev.assId) {
+      if (renderEv.assId) {
         const assSelect = document.getElementById('reg-assunto');
         if (assSelect) {
-          assSelect.value = ev.assId;
+          assSelect.value = renderEv.assId;
         }
       }
-      if (ev.aulaId) {
+      if (renderEv.aulaId) {
         const aulaSelect = document.getElementById('reg-aula');
         if (aulaSelect) {
-          aulaSelect.value = ev.aulaId;
+          aulaSelect.value = renderEv.aulaId;
           onAulaChange();
         }
       }
@@ -539,6 +545,7 @@ export function saveAndStartNew() {
 
 // Rollback timer state if user cancels the registro modal
 export function cancelRegistro() {
+  const eventId = _currentEventId;
   const isLivre = _currentEventId === 'crono_livre';
   const ev = isLivre ? state.cronoLivre : state.eventos.find((e) => e.id === _currentEventId);
 
@@ -553,6 +560,8 @@ export function cancelRegistro() {
       ev._timerStart = null;
     }
   }
+
+  if (ev && ev._timerStart) startTimerForEvent(eventId);
 
   _savedTimerStart = null;
   _savedTempoAcumulado = 0;
