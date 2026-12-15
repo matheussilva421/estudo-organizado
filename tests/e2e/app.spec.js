@@ -470,6 +470,8 @@ test.describe('Estudo Organizado', () => {
     await expect(conflict.locator('[data-action="entity-conflict-keep-local"]')).toBeVisible();
     await expect(conflict.locator('[data-action="entity-conflict-keep-remote"]')).toBeVisible();
     await expect(page.locator('[data-action="firestore-open-conflict-review"]').first()).toBeVisible();
+    await expect(page.locator('[data-testid="rf-conflict-review"]')).toHaveCount(0);
+    await expect(page.locator('[data-action="rf-conflict-apply"]')).toHaveCount(0);
   });
 
   test('persists Banca Analyzer ranking through the extracted view module', async ({ page }) => {

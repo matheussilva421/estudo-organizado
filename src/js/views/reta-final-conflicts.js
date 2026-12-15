@@ -133,6 +133,15 @@ function isResolvableField(fieldPath) {
   return true;
 }
 
+function isRetaFinalMergeParent(conflict) {
+  return (
+    isRecord(conflict) &&
+    (conflict.reason === "merge-collision" ||
+      conflict.type === "merge-collision" ||
+      conflict.type === "reta-final-three-way")
+  );
+}
+
 function uniqueIdFactory() {
   const seen = new Map();
   return (baseId) => {
@@ -229,7 +238,7 @@ export function collectRetaFinalConflicts(sourceState = {}) {
     Array.isArray(merge.items) &&
     merge.items.length > 0
       ? merge.items
-      : Array.isArray(conflict?.items)
+      : isRetaFinalMergeParent(conflict) && Array.isArray(conflict.items)
         ? conflict.items
         : [];
   /*
@@ -301,7 +310,7 @@ export function removeRetaFinalConflict(targetState, conflictId) {
   const container =
     isRecord(merge) && Array.isArray(merge.items) && merge.items.length > 0
       ? merge
-      : isRecord(parent) && Array.isArray(parent.items)
+      : isRetaFinalMergeParent(parent) && Array.isArray(parent.items)
         ? parent
         : null;
   if (!container) return targetState;
@@ -322,10 +331,7 @@ export function removeRetaFinalConflict(targetState, conflictId) {
 
   if (container === merge) {
     delete targetState.config.syncMergeConflicts;
-    if (
-      isRecord(parent) &&
-      (parent.reason === "merge-collision" || Array.isArray(parent.items))
-    ) {
+    if (isRetaFinalMergeParent(parent)) {
       targetState.config.firestoreSync.conflict = null;
     }
   } else {

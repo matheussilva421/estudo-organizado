@@ -682,6 +682,8 @@ export function refreshSimpleStatusPanel(root = document?.querySelector('[data-t
   if (statusSlot) statusSlot.innerHTML = renderSimpleSyncStatus(snapshot);
   const draftsSlot = root.querySelector('[data-testid="simple-recovery-drafts-slot"]');
   if (draftsSlot) draftsSlot.innerHTML = renderSimpleRecoveryDrafts(snapshot);
+  const conflictSlot = root.querySelector('[data-testid="rf-conflict-review-slot"]');
+  if (conflictSlot) conflictSlot.innerHTML = renderRetaFinalConflictReview(state);
   return true;
 }
 
@@ -706,7 +708,7 @@ function renderQuietSyncCenterCard() {
 
         <div data-testid="simple-sync-status-slot">${renderSimpleSyncStatus(v1Status)}</div>
         <div data-testid="simple-recovery-drafts-slot">${renderSimpleRecoveryDrafts(v1Status)}</div>
-        ${renderRetaFinalConflictReview(state)}
+        <div data-testid="rf-conflict-review-slot">${renderRetaFinalConflictReview(state)}</div>
         ${v1Status ? `
           <button type="button" class="btn btn-ghost btn-sm" data-action="download-sync-log">
             Baixar diagnóstico de sincronização

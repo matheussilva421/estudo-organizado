@@ -1634,6 +1634,7 @@ describe('logic.js', () => {
         expect(global.document.getElementById('modal-prompt-title').textContent).toBe('Continuar etapa parcial');
         const promptBody = global.document.getElementById('modal-prompt-body').innerHTML;
         expect(promptBody).toContain('Você já estudou 1h 11min de 2h.');
+        expect(promptBody).toContain('A próxima meta será de 49min.');
         expect(promptBody).toContain('Criar nova sessão');
 
         global.document.getElementById('modal-prompt-save').onclick();

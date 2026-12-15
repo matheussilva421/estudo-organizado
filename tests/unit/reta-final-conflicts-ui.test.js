@@ -608,19 +608,33 @@ describe("Reta Final conflict actions", () => {
 });
 
 describe("Reta Final conflict review active surface", () => {
-  it("renders pending conflicts inside the active sync center card", async () => {
+  afterEach(() => {
+    vi.doUnmock("../../src/js/sync/firestore-sync-engine.js?v=8.37");
+    vi.resetModules();
+    document.body.innerHTML = "";
+  });
+
+  async function loadSurface(conflict = null) {
     vi.resetModules();
     vi.doMock("../../src/js/sync/firestore-sync-engine.js?v=8.37", () => ({
       getFirestoreSyncStatus: () => ({
         configured: true,
-        signedIn: false,
-        enabled: false,
+        signedIn: Boolean(conflict),
+        enabled: Boolean(conflict),
         mode: "primary",
-        hasPendingWrites: false,
-        conflict: null,
+        hasPendingWrites: Boolean(conflict),
+        conflict,
         lastError: null,
       }),
     }));
+    const store = await import("../../src/js/store.js?v=8.37");
+    const view = await import(
+      "../../src/js/views/config/sync-center.js?v=8.37"
+    );
+    return { store, view };
+  }
+
+  it("renders pending Reta Final conflicts and refreshes the active slot", async () => {
     const source = appState({
       conflict: null,
       topConfig: {
@@ -641,18 +655,73 @@ describe("Reta Final conflict review active surface", () => {
         },
       },
     });
-    const store = await import("../../src/js/store.js?v=8.37");
+    const { store, view } = await loadSurface(null);
     store.state.planejamento = source.planejamento;
     store.state.config = source.config;
-    const view = await import(
-      "../../src/js/views/config/sync-center.js?v=8.37"
-    );
 
     const html = view.renderQuietSyncCenterCard();
 
     expect(html).toContain('data-testid="sync-center"');
     expect(html).toContain('data-testid="rf-conflict-review"');
     expect(html).toContain('data-action="rf-conflict-manual-input"');
+
+    document.body.innerHTML = html;
+    const root = document.querySelector('[data-testid="sync-center"]');
+    const savedMergeConflicts = store.state.config.syncMergeConflicts;
+    store.state.config.syncMergeConflicts = undefined;
+    view.refreshSimpleStatusPanel(root);
+    expect(root.querySelector('[data-testid="rf-conflict-review"]')).toBeNull();
+
+    store.state.config.syncMergeConflicts = savedMergeConflicts;
+    view.refreshSimpleStatusPanel(root);
+    expect(root.querySelector('[data-testid="rf-conflict-review"]')).not.toBeNull();
+  });
+
+  it("does not treat entity conflicts as Reta Final conflicts", async () => {
+    const entityConflict = {
+      type: "entity-conflict",
+      detectedAt: NOW,
+      total: 1,
+      items: [
+        {
+          key: "eventos/ev_conflict",
+          collection: "eventos",
+          id: "ev_conflict",
+          hint: "remote-newer",
+        },
+      ],
+    };
+    const source = appState({
+      conflict: null,
+      extraConfig: { conflict: entityConflict },
+    });
+
+    expect(collectRetaFinalConflicts(source)).toEqual([]);
+    expect(renderRetaFinalConflictReview(source)).toBe("");
+    const idb = idbFor(source);
+    const before = readState(idb);
+    await expect(
+      resolveRetaFinalConflictAtomically({
+        db: idb.database,
+        conflictId: "reta-final:three-way:plan-1:plan:field",
+        choice: "local",
+        expectedPlanId: "plan-1",
+        expectedRevision: 4,
+        now: NOW,
+        deviceId: "device-a",
+      }),
+    ).rejects.toMatchObject({ code: "RETA_FINAL_CONFLICT" });
+    expect(readState(idb)).toEqual(before);
+
+    const { store, view } = await loadSurface(entityConflict);
+    store.state.planejamento = source.planejamento;
+    store.state.config = source.config;
+
+    const html = view.renderQuietSyncCenterCard();
+
+    expect(html).toContain('data-testid="sync-source-conflict-entities"');
+    expect(html).not.toContain('data-testid="rf-conflict-review"');
+    expect(html).not.toContain('data-action="rf-conflict-apply"');
   });
 });
 
