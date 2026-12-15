@@ -4,7 +4,9 @@ import { isPreservedEvent } from '../../logic/reta-final-events.js';
 import { createExportableState } from '../../store/export-state.js';
 import { todayStr, uid } from '../../utils.js?v=8.37';
 import { buildCommand, normalizeStateRecords } from './domain-commands.js';
-import { captureConsistentState, getCompleteness, projectionToState } from './projection.js';
+import {
+  applyDelta, captureConsistentState, createProjection, getCompleteness, projectionToState,
+} from './projection.js';
 import { sha256Utf8 } from '../v1-next/sha256.js';
 
 const FORMAT = 'estudo-organizado.backup';
@@ -293,7 +295,10 @@ export async function buildBackupEnvelope({ projection, recovery, scope, allowPa
   let label = evidence.complete ? 'complete' : 'partial';
   const records = normalizeStateRecords(data, { includeAutomaticEvents: fromProjection });
   if (fromProjection && !Object.hasOwn(projectionData.meta, 'config') &&
-      Object.keys(records.meta.config || {}).length === 0) delete records.meta.config;
+      Object.keys(records.meta.config || {}).length === 0) {
+    delete records.meta.config;
+    delete data.config;
+  }
   const expectedRecords = fromProjection ? canonicalizeMigratedRecords(projectionData) : projectionData;
   if (evidence.complete && canonicalJson(expectedRecords) !== canonicalJson(records)) {
     if (!allowPartial) {
@@ -321,6 +326,37 @@ export async function buildBackupEnvelope({ projection, recovery, scope, allowPa
   envelope.backupId = backupIdentity(envelope);
   envelope.contentHash = sha256Utf8(canonicalJson(hashable(envelope)));
   return freezeDeep(envelope);
+}
+
+/** Bind a validated legacy JSON export to the active simple scope as a restorable envelope. */
+export async function buildLegacyBackupEnvelope(payload, { scope } = {}) {
+  if (!isObject(payload) || isBackupEnvelope(payload)) {
+    throw new TypeError('Legacy JSON backup must be a plain backup object.');
+  }
+  if (typeof scope?.uid !== 'string' || !scope.uid ||
+      typeof scope?.generation !== 'string' || !scope.generation) {
+    throw new TypeError('Legacy backup conversion requires an active account and generation scope.');
+  }
+  const validation = validateBackupPayload(payload);
+  if (!validation.ok) throw new TypeError('Legacy JSON backup is invalid: ' + validation.errors.join('; '));
+  const data = createExportableState(structuredClone(payload));
+  const records = normalizeStateRecords(data, { includeAutomaticEvents: true });
+  const expectedKinds = ['editais', 'disciplinas', 'eventos', 'habitos',
+    'retaFinalBlocos', 'meta', 'tombstones'];
+  let projection = createProjection({
+    scope: { uid: scope.uid, generation: scope.generation },
+    expectedKinds,
+  });
+  for (const kind of expectedKinds) {
+    projection = applyDelta(projection, {
+      uid: scope.uid,
+      generation: scope.generation,
+      kind,
+      documents: Object.entries(records[kind]).map(([id, item]) => ({ id, data: item })),
+      metadata: { fromCache: false, hasPendingWrites: false },
+    }).projection;
+  }
+  return buildBackupEnvelope({ projection, scope, fromProjection: true });
 }
 
 function validateLegacy(payload) {
@@ -465,7 +501,7 @@ export function createSimpleRestoreAdapter(runtime, persistPreRestoreBackup) {
     async restore(envelope, { expectedFingerprint }) {
       const projection = readProjection();
       const repository = runtime.repository;
-      const canContinue = () => {
+      const matchesPreviewState = () => {
         try {
           return globalThis.navigator?.onLine !== false &&
             getCompleteness(readProjection()).source === 'server' &&
@@ -475,7 +511,7 @@ export function createSimpleRestoreAdapter(runtime, persistPreRestoreBackup) {
         }
       };
       const validation = validateBackupEnvelope(envelope, { expectedScope: projection.scope });
-      if (!canContinue() || !isBackupEnvelope(envelope) || !validation.ok ||
+      if (!matchesPreviewState() || !isBackupEnvelope(envelope) || !validation.ok ||
         validation.completeness.complete !== true || envelope.pendingUnconfirmed ||
         (await repository.confirmPending()).status !== 'confirmed' ||
         (await repository.listRecoveryDrafts()).length) {
@@ -483,7 +519,7 @@ export function createSimpleRestoreAdapter(runtime, persistPreRestoreBackup) {
       }
       const backup = await createPreRestoreBackup();
       const preview = previewRestore(envelope, backup.data);
-      if (!canContinue() || !preview.complete || preview.blockingReasons.length) {
+      if (!matchesPreviewState() || !preview.complete || preview.blockingReasons.length) {
         throw new Error('The backup no longer matches a safe restore preview.');
       }
 
@@ -514,6 +550,16 @@ export function createSimpleRestoreAdapter(runtime, persistPreRestoreBackup) {
         }
         return { kind: write.kind, docId: write.docId, expected };
       });
+      const canContinue = ({ batchIndex = 0 } = {}) => {
+        try {
+          if (globalThis.navigator?.onLine === false) return false;
+          const current = readProjection();
+          if (Object.values(current.errorsByKind || {}).some(Boolean)) return false;
+          return batchIndex === 0 ? matchesPreviewState() : true;
+        } catch {
+          return false;
+        }
+      };
       await repository.restoreFromBackup({
         uid: projection.scope.uid, generation: projection.scope.generation,
         intentId: command.intentId, writes, preconditions,

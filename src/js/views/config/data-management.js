@@ -35,6 +35,7 @@ import {
 } from '../../sync/manual-sync.js?v=8.37';
 import {
   buildInstalledBackupEnvelope,
+  buildLegacyBackupEnvelope,
   createVerifiedPreRestoreBackup,
   getSimpleBackupAdapter,
   isBackupEnvelope,
@@ -205,6 +206,18 @@ export function importData() {
           );
           return;
         }
+        const adapter = getSimpleBackupAdapter();
+        if (adapter) {
+          try {
+            const snapshot = await adapter.readSnapshot();
+            const scope = snapshot?.scope || adapter.scope;
+            const envelope = await buildLegacyBackupEnvelope(imported, { scope });
+            await previewVerifiedBackupRestore(envelope, file);
+          } catch {
+            showToast('Não foi possível preparar a restauração do JSON local para o Firestore.', 'error');
+          }
+          return;
+        }
         openRestorePreviewModal(imported, {
           sourceLabel: file.name,
           label: 'Importar',
@@ -308,8 +321,13 @@ export async function previewVerifiedBackupRestore(envelope, file = { name: 'bac
         const restored = await restoreWithExpectedFingerprint(adapter, envelope, previewFingerprint);
         if (restored === true) showToast('Backup restaurado e confirmado no Firestore.', 'success');
         return restored;
-      } catch {
-        showToast('O Firestore não confirmou a restauração. Confira os dados e abra uma nova prévia.', 'error');
+      } catch (error) {
+        const partial = error?.partialRestore;
+        if (partial?.confirmedWrites > 0) {
+          showToast(`Restauração interrompida após ${partial.confirmedWrites} de ${partial.totalWrites} registros confirmados. Os dados já gravados foram preservados; revise uma nova prévia para continuar.`, 'error');
+        } else {
+          showToast('O Firestore não confirmou a restauração. Confira os dados e abra uma nova prévia.', 'error');
+        }
         return false;
       }
     },

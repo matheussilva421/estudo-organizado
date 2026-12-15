@@ -467,6 +467,27 @@ describe('views/config-view.js', () => {
 
       expect(simpleAdapter.restore).not.toHaveBeenCalled();
     });
+
+    it('reports a confirmed partial restore without claiming full success', async () => {
+      simpleBackup.restoreWithExpectedFingerprint.mockRejectedValueOnce(Object.assign(
+        new Error('later batch failed'),
+        { partialRestore: { completedBatches: 2, totalBatches: 7, confirmedWrites: 128, totalWrites: 420 } },
+      ));
+      document.body.innerHTML = `
+        <div id="modal-prompt"><span id="modal-prompt-title"></span>
+          <div id="modal-prompt-body"></div><button id="modal-prompt-save"></button></div>`;
+      configView.setSimpleBackupAdapter(simpleAdapter);
+      await configView.previewVerifiedBackupRestore({ format: 'verified-envelope' });
+      document.getElementById('modal-prompt-save').click();
+
+      await vi.waitFor(() => expect(appModule.showToast).toHaveBeenCalledWith(
+        'Restauração interrompida após 128 de 420 registros confirmados. Os dados já gravados foram preservados; revise uma nova prévia para continuar.',
+        'error',
+      ));
+      expect(appModule.showToast).not.toHaveBeenCalledWith(
+        'Backup restaurado e confirmado no Firestore.', 'success',
+      );
+    });
   });
 
   describe('clearAllData()', () => {

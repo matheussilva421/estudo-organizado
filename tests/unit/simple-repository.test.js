@@ -35,6 +35,7 @@ function memoryFirestore({ afterWrite } = {}) {
   const documents = new Map();
   const writes = [];
   const listeners = new Map();
+  const transactions = [];
   let writeGate = null;
   let batchCommits = 0;
 
@@ -74,9 +75,11 @@ function memoryFirestore({ afterWrite } = {}) {
       };
     },
     async runTransaction(_db, callback) {
+      const reads = [];
       const operations = [];
       const transaction = {
         async get(ref) {
+          reads.push(ref.path);
           const value = documents.get(ref.path);
           return {
             exists: () => value !== undefined,
@@ -88,6 +91,12 @@ function memoryFirestore({ afterWrite } = {}) {
         delete(ref) { operations.push(() => sdk.deleteDoc(ref)); return transaction; },
       };
       const result = await callback(transaction);
+      transactions.push({ reads: reads.length, writes: operations.length });
+      if (reads.length > 500 || operations.length > 500) {
+        throw Object.assign(new Error('transaction exceeds Firestore limits'), {
+          code: 'invalid-argument', reads: reads.length, writes: operations.length,
+        });
+      }
       for (const operation of operations) await operation();
       return result;
     },
@@ -112,6 +121,7 @@ function memoryFirestore({ afterWrite } = {}) {
     documents,
     writes,
     listeners,
+    transactions,
     sdk,
     get batchCommits() { return batchCommits; },
     resetBatchCommits() { batchCommits = 0; },
@@ -655,6 +665,61 @@ describe('simple document repository', () => {
       .rejects.toMatchObject({ code: 'failed-precondition' });
     expect(backend.documents.has(base + 'eventos/missing')).toBe(false);
     expect(backend.documents.has(base + 'eventos/ev-deleted')).toBe(false);
+    expect(recovery.saved).toEqual([]);
+  });
+
+  it('restores more than 500 records through bounded conditional transactions', async () => {
+    const { backend, recovery, instance } = repository();
+    const writes = Array.from({ length: 620 }, (_, index) => {
+      const docId = `ev-large-${String(index).padStart(4, '0')}`;
+      return {
+        kind: 'eventos', docId, action: 'create',
+        data: { id: docId, titulo: `Evento ${index}`, data: '2026-12-20', status: 'agendado' },
+      };
+    });
+    const preconditions = writes.map(({ kind, docId }) => ({ kind, docId, expected: null }));
+
+    await instance.restoreFromBackup({ intentId: 'restore-large', writes, preconditions }, () => true);
+
+    expect(backend.documents.size).toBe(620);
+    expect(backend.transactions.length).toBeGreaterThan(1);
+    expect(backend.transactions.every(batch => batch.reads <= 500 && batch.writes <= 500)).toBe(true);
+    expect(backend.transactions.reduce((sum, batch) => sum + batch.writes, 0)).toBe(620);
+    expect(instance.getWriteRevision()).toBeGreaterThanOrEqual(backend.transactions.length);
+    expect(recovery.saved).toEqual([]);
+  });
+
+  it('stops a large restore on a later-batch conflict without overwriting or queueing drafts', async () => {
+    const { backend, recovery, instance } = repository();
+    const basePath = 'users/user-a/v1SimpleNamespaces/gen-7/eventos/';
+    backend.documents.set(basePath + 'ev-large-0100', {
+      id: 'ev-large-0100', titulo: 'Alteração legítima concorrente', data: '2026-12-20', status: 'agendado',
+    });
+    const writes = Array.from({ length: 130 }, (_, index) => {
+      const docId = `ev-large-${String(index).padStart(4, '0')}`;
+      return {
+        kind: 'eventos', docId, action: 'create',
+        data: { id: docId, titulo: `Evento ${index}`, data: '2026-12-20', status: 'agendado' },
+      };
+    });
+    const preconditions = writes.map(({ kind, docId }) => ({ kind, docId, expected: null }));
+
+    await expect(instance.restoreFromBackup(
+      { intentId: 'restore-partial', writes, preconditions }, () => true,
+    )).rejects.toMatchObject({
+      code: 'failed-precondition',
+      partialRestore: {
+        completedBatches: expect.any(Number),
+        totalBatches: expect.any(Number),
+        confirmedWrites: expect.any(Number),
+        totalWrites: 130,
+      },
+    });
+
+    expect(backend.documents.get(basePath + 'ev-large-0100').titulo)
+      .toBe('Alteração legítima concorrente');
+    expect(backend.documents.has(basePath + 'ev-large-0000')).toBe(true);
+    expect(backend.documents.has(basePath + 'ev-large-0129')).toBe(false);
     expect(recovery.saved).toEqual([]);
   });
 

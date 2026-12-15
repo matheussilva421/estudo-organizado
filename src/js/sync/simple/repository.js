@@ -129,12 +129,50 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
   if (!db) throw new TypeError('Simple repository requires the Firebase singleton database.');
   const scope = validateScope(inputScope);
   let writeRevision = 0;
+  let restoreInProgress = false;
   const activeSubmissions = new Set();
   const sdk = firestore || { collection: sdkCollection, deleteDoc: sdkDeleteDoc, doc: sdkDoc,
     onSnapshot: sdkOnSnapshot, setDoc: sdkSetDoc, updateDoc: sdkUpdateDoc,
     runTransaction: sdkRunTransaction,
     waitForPendingWrites: sdkWaitForPendingWrites, writeBatch: sdkWriteBatch };
   const refFor = write => sdk.doc(db, 'users', scope.uid, 'v1SimpleNamespaces', scope.generation, write.kind, write.docId);
+
+  const preconditionKey = check => `${check.kind}\u0000${check.docId}`;
+  function tombstonePreconditions(write) {
+    if (write.action !== 'create' || write.kind === 'meta' || write.kind === 'tombstones') return [];
+    const id = String(write.data.id ?? write.docId);
+    const kinds = new Set(['unknown', write.kind]);
+    if (write.kind === 'habitos' && write.data.category) kinds.add(`habitos.${write.data.category}`);
+    const checks = [];
+    for (const kind of kinds) {
+      for (const source of ['root', 'config']) {
+        const docId = `${source}:${kind}:${id}`;
+        if (docId.includes('/')) throw new Error('Invalid restore identity.');
+        checks.push({ kind: 'tombstones', docId, expected: null });
+      }
+    }
+    return checks;
+  }
+  function restoreBatches(units) {
+    const batches = [];
+    let batch = [];
+    let batchKeys = new Set();
+    for (const unit of units) {
+      const addedKeys = unit.preconditions
+        .map(preconditionKey)
+        .filter(key => !batchKeys.has(key));
+      const nextReads = new Set([...batchKeys, ...addedKeys]).size;
+      if (batch.length && (batch.length >= 500 || nextReads > 500)) {
+        batches.push(batch);
+        batch = [];
+        batchKeys = new Set();
+      }
+      batch.push(unit);
+      for (const key of addedKeys) batchKeys.add(key);
+    }
+    if (batch.length) batches.push(batch);
+    return batches;
+  }
 
   async function writeOne(write) {
     const ref = refFor(write);
@@ -223,6 +261,13 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
 
   async function submit(input) {
     const command = validateCommand(input, scope);
+    if (restoreInProgress) {
+      return result('rejected', command.intentId, {
+        error: Object.assign(new Error('A restore operation is already in progress.'), {
+          code: 'restore-in-progress',
+        }),
+      });
+    }
     if (Object.hasOwn(command, 'writes')) {
       command.writes = command.writes.filter(write =>
         write.action !== 'patch' || Object.keys(write.changes).length > 0);
@@ -327,26 +372,67 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
     async restoreFromBackup(input, canContinue) {
       const command = validateCommand(input, scope);
       if (!command.preconditions?.length) throw new Error('Restore requires transaction preconditions.');
-      if (command.writes.length > 500) throw new Error('Restore exceeds a single Firestore transaction.');
-      const tombstoneIds = new Set();
-      for (const write of command.writes) {
-        if (write.action !== 'create' || write.kind === 'meta' || write.kind === 'tombstones') continue;
-        const id = String(write.data.id ?? write.docId);
-        const kinds = new Set(['unknown', write.kind]);
-        if (write.kind === 'habitos' && write.data.category) kinds.add(`habitos.${write.data.category}`);
-        for (const kind of kinds) {
-          for (const source of ['root', 'config']) {
-            tombstoneIds.add(`${source}:${kind}:${id}`);
+      if (restoreInProgress) {
+        throw Object.assign(new Error('A restore operation is already in progress.'), {
+          code: 'restore-in-progress',
+        });
+      }
+      const writes = (Array.isArray(command.writes) ? command.writes : [command])
+        .filter(write => write.action !== 'patch' || Object.keys(write.changes || {}).length > 0);
+      if (!writes.length) return true;
+      const primaryByKey = new Map();
+      for (const precondition of command.preconditions) {
+        const key = preconditionKey(precondition);
+        if (!primaryByKey.has(key)) primaryByKey.set(key, precondition);
+      }
+      const units = writes.map(write => {
+        const primary = primaryByKey.get(preconditionKey(write));
+        if (!primary) throw new TypeError('Restore requires a precondition for every write.');
+        return { write, preconditions: [primary, ...tombstonePreconditions(write)] };
+      });
+      const batches = restoreBatches(units);
+      const authorize = typeof canContinue === 'function' ? canContinue : () => true;
+      restoreInProgress = true;
+      let completedBatches = 0;
+      let confirmedWrites = 0;
+      try {
+        for (let index = 0; index < batches.length; index += 1) {
+          const batch = batches[index];
+          const batchPreconditions = [];
+          const seen = new Set();
+          for (const unit of batch) {
+            for (const check of unit.preconditions) {
+              const key = preconditionKey(check);
+              if (seen.has(key)) continue;
+              seen.add(key);
+              batchPreconditions.push(check);
+            }
           }
+          const batchAllowed = () => Boolean(authorize({ batchIndex: index }));
+          try {
+            if (!batchAllowed()) throw Object.assign(new Error('The restore preview is no longer current.'), {
+              code: 'restore-cancelled',
+            });
+            await perform({ ...command, writes: batch.map(unit => unit.write),
+              preconditions: batchPreconditions }, batchAllowed);
+          } catch (error) {
+            if (error && (typeof error === 'object' || typeof error === 'function')) {
+              error.partialRestore = {
+                completedBatches,
+                totalBatches: batches.length,
+                confirmedWrites,
+                totalWrites: writes.length,
+              };
+            }
+            throw error;
+          }
+          completedBatches += 1;
+          confirmedWrites += batch.length;
+          writeRevision += 1;
         }
+      } finally {
+        restoreInProgress = false;
       }
-      const preconditions = [...command.preconditions];
-      for (const docId of tombstoneIds) {
-        if (docId.includes('/')) throw new Error('Invalid restore identity.');
-        preconditions.push({ kind: 'tombstones', docId, expected: null });
-      }
-      await perform({ ...command, preconditions }, canContinue);
-      writeRevision += 1;
     },
     submit,
     async saveRecoveryDraft(command) {

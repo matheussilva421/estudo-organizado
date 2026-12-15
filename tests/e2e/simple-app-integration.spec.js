@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { doc, setDoc } from 'firebase/firestore';
 import { createSingleEventState, createV1T11Harness } from './v1-next-t11-harness.js';
 import { normalizeStateRecords } from '../../src/js/sync/simple/domain-commands.js';
+import { createBaseState, createEvento } from '../helpers/state-builders.js';
 
 const PROJECT_ID = 'demo-estudo-v1-simple-app';
 const GENERATION = 'gen_simple_app';
@@ -115,10 +116,12 @@ async function openSimpleApp(browser, {
   await page.waitForFunction(() => window.EstudoApp?.simpleAdaptersReady === true, null,
     { timeout: 20_000 });
   await expect(page.locator('body')).not.toHaveClass(/v1-sync-gated/);
-  await expect.poll(() => page.evaluate(eventId =>
-    window.state?.eventos?.some(event => event.id === eventId), expectedEventId), {
-    timeout: 20_000,
-  }).toBe(true);
+  if (expectedEventId) {
+    await expect.poll(() => page.evaluate(eventId =>
+      window.state?.eventos?.some(event => event.id === eventId), expectedEventId), {
+      timeout: 20_000,
+    }).toBe(true);
+  }
   return { context, page, uid };
 }
 
@@ -272,6 +275,56 @@ test.describe('simple runtime UI integration', () => {
       expect(protectedBackup).toEqual(['Evento preservado']);
       await page.reload();
       await expect.poll(titles).toEqual(['Evento preservado', 'Evento recuperado do backup']);
+    } finally {
+      await session.context.close();
+    }
+  });
+
+  test('restores a large legacy JSON backup through the simple adapter in bounded batches', async ({ browser }) => {
+    test.setTimeout(120_000);
+    const email = nextEmail();
+    const password = 'simple-app-password';
+    const account = await signUp(email, password);
+    await seedSimple(account.localId, { schemaVersion: 12 });
+    const session = await openSimpleApp(browser, {
+      email, password, uid: account.localId, expectedEventId: null,
+    });
+    try {
+      const { page } = session;
+      const eventos = Array.from({ length: 140 }, (_, index) => createEvento({
+        id: `ev_restore_${index}`,
+        titulo: `Evento restaurado ${index}`,
+        data: '2026-12-20',
+      }));
+      const legacy = createBaseState({ schemaVersion: 12, eventos, config: {
+        ...createBaseState().config, tema: 'codex', mostrarNumeroSemana: true,
+      } });
+      await page.locator('#sidebar [data-view="config"]').click();
+      const picker = page.waitForEvent('filechooser');
+      await page.locator('[data-action="import-data"]').click();
+      await (await picker).setFiles({
+        name: 'backup-legado.json', mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify(legacy)),
+      });
+      const confirm = page.locator('#modal-prompt-save');
+      await expect(confirm).toHaveText('Restaurar backup verificado', { timeout: 20_000 });
+      await expect(confirm).toBeEnabled();
+      await confirm.click();
+      await expect.poll(() => page.evaluate(() => window.state.eventos?.length), {
+        timeout: 90_000,
+      }).toBe(140);
+      await expect(page.locator('.toast')).toContainText('Backup restaurado e confirmado no Firestore.');
+      await expect.poll(() => page.evaluate(async ({ uid, generation }) => {
+        const sdk = await import('/vendor/firebase-client.bundle.js?v=8.37');
+        const db = window.EstudoApp.simpleRuntime.session.db;
+        const snapshot = await sdk.getDocsFromServer(sdk.collection(
+          db, 'users', uid, 'v1SimpleNamespaces', generation, 'eventos'));
+        return snapshot.size;
+      }, { uid: account.localId, generation: GENERATION }), { timeout: 30_000 }).toBe(140);
+      await page.reload();
+      await expect.poll(() => page.evaluate(() => window.state.eventos?.length), {
+        timeout: 30_000,
+      }).toBe(140);
     } finally {
       await session.context.close();
     }
