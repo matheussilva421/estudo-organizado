@@ -148,8 +148,7 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
     if (preconditions.length) {
       return sdk.runTransaction(db, async transaction => {
         if (!canContinue()) throw new Error('The restore preview is no longer current.');
-        const reads = [];
-        for (const precondition of preconditions) {
+        await Promise.all(preconditions.map(async precondition => {
           const ref = refFor(precondition);
           const snapshot = await transaction.get(ref);
           const current = snapshot.exists() ? cleanData(snapshot.data()) : null;
@@ -190,9 +189,8 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
                 });
               }
             }
-            reads.push({ precondition, current });
           }
-        }
+        }));
         const writes = Object.hasOwn(command, 'writes') ? command.writes
           .filter(write => write.action !== 'patch' || Object.keys(write.changes).length > 0)
           : [command];
@@ -330,7 +328,24 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
       const command = validateCommand(input, scope);
       if (!command.preconditions?.length) throw new Error('Restore requires transaction preconditions.');
       if (command.writes.length > 500) throw new Error('Restore exceeds a single Firestore transaction.');
-      await perform(command, canContinue);
+      const tombstoneIds = new Set();
+      for (const write of command.writes) {
+        if (write.action !== 'create' || write.kind === 'meta' || write.kind === 'tombstones') continue;
+        const id = String(write.data.id ?? write.docId);
+        const kinds = new Set(['unknown', write.kind]);
+        if (write.kind === 'habitos' && write.data.category) kinds.add(`habitos.${write.data.category}`);
+        for (const kind of kinds) {
+          for (const source of ['root', 'config']) {
+            tombstoneIds.add(`${source}:${kind}:${id}`);
+          }
+        }
+      }
+      const preconditions = [...command.preconditions];
+      for (const docId of tombstoneIds) {
+        if (docId.includes('/')) throw new Error('Invalid restore identity.');
+        preconditions.push({ kind: 'tombstones', docId, expected: null });
+      }
+      await perform({ ...command, preconditions }, canContinue);
       writeRevision += 1;
     },
     submit,

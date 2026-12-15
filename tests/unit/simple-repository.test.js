@@ -641,6 +641,23 @@ describe('simple document repository', () => {
     expect(recovery.saved).toEqual([]);
   });
 
+  it('does not restore an event deleted before the listener receives its tombstone', async () => {
+    const { backend, recovery, instance } = repository();
+    const base = 'users/user-a/v1SimpleNamespaces/gen-7/';
+    backend.documents.set(base + 'tombstones/root:unknown:ev-deleted', {
+      id: 'ev-deleted', col: 'eventos', source: 'root', deletedAt: '2026-12-15T10:00:00Z',
+    });
+    const writes = ['missing', 'ev-deleted'].map(docId => ({
+      kind: 'eventos', docId, action: 'create', data: { id: docId, titulo: 'Do backup' },
+    }));
+    const preconditions = writes.map(({ kind, docId }) => ({ kind, docId, expected: null }));
+    await expect(instance.restoreFromBackup({ intentId: 'restore', writes, preconditions }, () => true))
+      .rejects.toMatchObject({ code: 'failed-precondition' });
+    expect(backend.documents.has(base + 'eventos/missing')).toBe(false);
+    expect(backend.documents.has(base + 'eventos/ev-deleted')).toBe(false);
+    expect(recovery.saved).toEqual([]);
+  });
+
   it('reapplies_a_preserved_offline_draft_after_server_baseline', async () => {
     const { backend, recovery, instance } = repository();
     await instance.submit({ intentId: 'create-offline', action: 'create', kind: 'eventos',
