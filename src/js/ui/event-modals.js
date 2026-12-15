@@ -181,10 +181,15 @@ export function loadAssuntos() {
   const assuntoSel = document.getElementById('event-assunto');
   const aulaGroup = document.getElementById('event-aula-group');
   const aulaSel = document.getElementById('event-aula');
+  const setGroupVisible = (group, visible) => {
+    if (!group) return;
+    group.classList.toggle('event-form-group--hidden', !visible);
+    group.style.display = visible ? '' : 'none';
+  };
 
   if (!discId) {
-    assuntoGroup.style.display = 'none';
-    if (aulaGroup) aulaGroup.style.display = 'none';
+    setGroupVisible(assuntoGroup, false);
+    setGroupVisible(aulaGroup, false);
     return;
   }
 
@@ -204,9 +209,9 @@ export function loadAssuntos() {
       .map((a) => `<option value="${a.id}" title="${esc(a.nome)}">${esc(trunc(a.nome))}</option>`)
       .join('');
     assuntoSel.innerHTML = html;
-    assuntoGroup.style.display = '';
+    setGroupVisible(assuntoGroup, true);
   } else {
-    assuntoGroup.style.display = 'none';
+    setGroupVisible(assuntoGroup, false);
   }
 
   const aulas = d.disc.aulas || [];
@@ -217,9 +222,9 @@ export function loadAssuntos() {
       .map((a) => `<option value="${a.id}" title="${esc(a.nome)}">${esc(trunc(a.nome))}</option>`)
       .join('');
     aulaSel.innerHTML = ht;
-    aulaGroup.style.display = '';
+    setGroupVisible(aulaGroup, true);
   } else if (aulaGroup) {
-    aulaGroup.style.display = 'none';
+    setGroupVisible(aulaGroup, false);
   }
 
   const buildTitle = () => {
@@ -270,6 +275,7 @@ export function saveEvent() {
   const discId = document.getElementById('event-disc')?.value || '';
   const assId = document.getElementById('event-assunto')?.value || '';
   const aulaId = document.getElementById('event-aula')?.value || '';
+  const selectedEditalId = getSelectedEditalId({ allowAll: allowAllEditaisInEventModal() });
   let autoTitle = titulo;
 
   if (!titulo && discId) {
@@ -292,6 +298,8 @@ export function saveEvent() {
   if (editingEventId) {
     const ev = state.eventos.find((e) => e.id === editingEventId);
     if (ev) {
+      const hadDisc = Boolean(ev.discId);
+      const previousEditalId = ev.editalId || null;
       ev.titulo = autoTitle;
       ev.data = data;
       ev.duracao = duracao;
@@ -301,6 +309,8 @@ export function saveEvent() {
       ev.discId = discId || null;
       ev.assId = assId || null;
       ev.aulaId = aulaId || null;
+      if (discId) delete ev.editalId;
+      else if (hadDisc || previousEditalId) ev.editalId = previousEditalId || selectedEditalId || null;
     }
     editingEventId = null;
     scheduleSave();
@@ -327,6 +337,7 @@ export function saveEvent() {
       aulaId: aulaId || null,
       habito: null,
       criadoEm: new Date().toISOString(),
+      ...(!discId && selectedEditalId ? { editalId: selectedEditalId } : {}),
     };
 
     state.eventos.push(evento);

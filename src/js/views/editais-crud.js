@@ -477,6 +477,8 @@ export function moveEdital(editaId, dir) {
 
   const [edital] = state.editais.splice(currentIndex, 1);
   state.editais.splice(targetIndex, 0, edital);
+  state.config = state.config || {};
+  state.config.editalOrder = state.editais.map((item) => item.id);
   scheduleSave();
   renderCurrentView();
 }

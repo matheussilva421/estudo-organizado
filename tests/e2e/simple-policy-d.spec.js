@@ -107,6 +107,18 @@ test('Policy D keeps add-minutes local until the session is explicitly saved', a
     await expect.poll(() => page.evaluate(id =>
       Boolean(window.state.eventos.find(event => event.id === id)?._timerStart), EVENT_ID)).toBe(true);
     await page.locator('#sidebar .nav-item[data-view="cronometro"]').click();
+    const timerToggle = page.locator(
+      `#main-content [data-action="toggle-timer"][data-event-id="${EVENT_ID}"]:visible`,
+    ).first();
+    await page.waitForTimeout(1200);
+    await timerToggle.click();
+    await expect.poll(() => page.evaluate(id => {
+      const event = window.state.eventos.find(item => item.id === id);
+      return event?._timerStart === null && event.tempoAcumulado >= 1;
+    }, EVENT_ID)).toBe(true);
+    await timerToggle.click();
+    await expect.poll(() => page.evaluate(id =>
+      Boolean(window.state.eventos.find(item => item.id === id)?._timerStart), EVENT_ID)).toBe(true);
     const addMinutes = page.locator(
       `[data-action="add-minutes"][data-event-id="${EVENT_ID}"][data-minutes="5"]`,
     );
@@ -128,6 +140,10 @@ test('Policy D keeps add-minutes local until the session is explicitly saved', a
     ).click();
     const registration = page.locator('#modal-registro-sessao');
     await expect(registration).toBeVisible();
+    await page.waitForTimeout(400);
+    expect(await page.evaluate(() => window.__policyDSubmits)).toEqual([]);
+    expect(await page.evaluate(async () =>
+      (await window.EstudoApp.simpleRuntime.repository.listRecoveryDrafts()).length)).toBe(0);
     await registration.locator('[data-action="toggle-study-type"][data-tipo="leitura"]').click();
     await registration.locator('[data-action="save-registro-sessao"]').click();
     await expect(registration).not.toBeVisible();

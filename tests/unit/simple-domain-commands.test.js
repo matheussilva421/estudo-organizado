@@ -230,6 +230,20 @@ describe('simple domain commands', () => {
     expect(repository.submitted).toEqual([]);
   });
 
+  it('keeps mark-studied local while it only opens the registration modal', async () => {
+    const before = createBaseState({ eventos: [createEvento({ id: 'ev-modal', status: 'agendado', tempoAcumulado: 1 })] });
+    const after = structuredClone(before);
+    after.eventos[0].tempoAcumulado = 7;
+    after.eventos[0]._timerStart = null;
+    const repository = repositoryDouble();
+    const command = build(before, after, { action: 'mark-studied' });
+
+    expect(command).toMatchObject({ action: 'mark-studied', localOnly: true, writes: [] });
+    await executeCommand(command, repository);
+    expect(repository.submitted).toEqual([]);
+    expect(repository.drafts).toEqual([]);
+  });
+
   it('session_save_persists_local_duration_added_through_add_minutes', () => {
     const remote = createBaseState({
       eventos: [createEvento({ id: 'ev-timer', duracao: 60, tempoAcumulado: 0 })],
@@ -470,5 +484,6 @@ describe('simple domain action allowlist', () => {
     expect(isDomainAction('restaurar-planejamento-arquivado')).toBe(true);
     expect(isDomainAction('clear-ciclo-events')).toBe(true);
     expect(isDomainAction('rf-quick-mark')).toBe(true);
+    expect(isDomainAction('run-lesson-mapper')).toBe(true);
   });
 });

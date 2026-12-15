@@ -67,17 +67,25 @@ export function deleteDisc(editaId, discId) {
           }
         });
       }
+      let planningChanged = false;
       if (state.planejamento && state.planejamento.disciplinas) {
+        const beforeDiscs = state.planejamento.disciplinas.length;
         state.planejamento.disciplinas = state.planejamento.disciplinas.filter(
           (id) => id !== discId
         );
-        if (state.planejamento.relevancia && state.planejamento.relevancia[discId])
+        if (state.planejamento.disciplinas.length !== beforeDiscs) planningChanged = true;
+        if (state.planejamento.relevancia && state.planejamento.relevancia[discId]) {
           delete state.planejamento.relevancia[discId];
-        if (state.planejamento.sequencia)
+          planningChanged = true;
+        }
+        if (state.planejamento.sequencia) {
+          const beforeSeq = state.planejamento.sequencia.length;
           state.planejamento.sequencia = state.planejamento.sequencia.filter(
             (s) => s.discId !== discId
           );
-        touchPlanejamento();
+          if (state.planejamento.sequencia.length !== beforeSeq) planningChanged = true;
+        }
+        if (planningChanged) touchPlanejamento();
       }
 
       invalidateDiscCache();
@@ -101,27 +109,39 @@ export function deleteEdital(editaId) {
       const discIds = edital && edital.disciplinas ? edital.disciplinas.map((d) => d.id) : [];
       state.editais = state.editais.filter((e) => e.id !== editaId);
 
-      if (discIds.length > 0 && state.eventos) {
+      if (state.eventos) {
         state.eventos.forEach((e) => {
-          if (discIds.includes(e.discId)) {
+          if (discIds.includes(e.discId) || e.editalId === editaId) {
             delete e.discId;
             delete e.assId;
+            delete e.editalId;
           }
         });
       }
       if (discIds.length > 0 && state.planejamento && state.planejamento.disciplinas) {
+        let planningChanged = false;
+        const beforeDiscs = state.planejamento.disciplinas.length;
+        const beforeSeq = state.planejamento.sequencia?.length;
         state.planejamento.disciplinas = state.planejamento.disciplinas.filter(
           (id) => !discIds.includes(id)
         );
+        if (state.planejamento.disciplinas.length !== beforeDiscs) planningChanged = true;
         discIds.forEach((id) => {
-          if (state.planejamento.relevancia && state.planejamento.relevancia[id])
+          if (state.planejamento.relevancia && state.planejamento.relevancia[id]) {
             delete state.planejamento.relevancia[id];
+            planningChanged = true;
+          }
         });
-        if (state.planejamento.sequencia)
+        if (state.planejamento.sequencia) {
           state.planejamento.sequencia = state.planejamento.sequencia.filter(
             (s) => !discIds.includes(s.discId)
           );
-        touchPlanejamento();
+          if (state.planejamento.sequencia.length !== beforeSeq) planningChanged = true;
+        }
+        if (planningChanged) touchPlanejamento();
+      }
+      if (state.config && Array.isArray(state.config.editalOrder)) {
+        state.config.editalOrder = state.config.editalOrder.filter((id) => id !== editaId);
       }
 
       invalidateDiscCache();

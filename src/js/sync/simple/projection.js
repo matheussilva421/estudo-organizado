@@ -361,6 +361,18 @@ export function projectionToState(projection, localState = {}, { today, forBacku
     if (meta.config) {
       next.config = { ...(next.config || {}), ...structuredClone(meta.config) };
     }
+    if (Array.isArray(next.config?.editalOrder) && Array.isArray(next.editais)) {
+      const order = next.config.editalOrder.map(String);
+      const positions = new Map(order.map((id, index) => [id, index]));
+      next.editais.sort((first, second) => {
+        const firstPos = positions.get(String(first.id));
+        const secondPos = positions.get(String(second.id));
+        if (firstPos === undefined && secondPos === undefined) return 0;
+        if (firstPos === undefined) return 1;
+        if (secondPos === undefined) return -1;
+        return firstPos - secondPos;
+      });
+    }
     if (meta.planejamento) {
       const planning = structuredClone(meta.planejamento);
       if (known('retaFinalBlocos')) {

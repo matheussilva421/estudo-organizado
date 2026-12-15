@@ -12,6 +12,8 @@ describe('ui/event-modals.js - edit mode', () => {
   let closeModal;
   let showToast;
   let renderCurrentView;
+  let getDiscMock;
+  let selectedEditalId;
 
   beforeEach(async () => {
     vi.resetModules();
@@ -43,6 +45,8 @@ describe('ui/event-modals.js - edit mode', () => {
     closeModal = vi.fn();
     showToast = vi.fn();
     renderCurrentView = vi.fn();
+    getDiscMock = vi.fn(() => null);
+    selectedEditalId = null;
 
     vi.doMock('../../src/js/store.js?v=8.37', () => store);
     vi.doMock('../../src/js/utils.js?v=8.37', () => ({
@@ -54,13 +58,13 @@ describe('ui/event-modals.js - edit mode', () => {
       addCleanupListener: vi.fn(),
     }));
     vi.doMock('../../src/js/logic.js?v=8.37', () => ({
-      getDisc: vi.fn(() => null),
+      getDisc: getDiscMock,
       getActiveDisciplinas: vi.fn(() => []),
       reattachTimers: vi.fn(),
     }));
     vi.doMock('../../src/js/edital-filter.js?v=8.37', () => ({
       filterEventsBySelectedEdital: (evts) => evts,
-      getSelectedEditalId: () => null,
+      getSelectedEditalId: () => selectedEditalId,
     }));
     vi.doMock('../../src/js/components.js?v=8.37', () => ({
       renderCurrentView,
@@ -164,5 +168,44 @@ describe('ui/event-modals.js - edit mode', () => {
 
     expect(store.state.eventos).toHaveLength(2);
     expect(store.state.eventos[1].titulo).toBe('Novo evento');
+  });
+
+  it('reveals subject and lesson fields when a discipline is selected and hides them again when cleared', () => {
+    getDiscMock.mockReturnValue({
+      disc: {
+        nome: 'Direito Constitucional',
+        assuntos: [{ id: 'ass_1', nome: 'Direitos fundamentais', concluido: false }],
+        aulas: [{ id: 'aula_1', nome: 'Aula 01', estudada: false }],
+      },
+    });
+    eventModals.openAddEventModal();
+    const discSelect = document.getElementById('event-disc');
+    discSelect.innerHTML = '<option value="">Sem disciplina</option><option value="disc_1">Const</option>';
+    discSelect.value = 'disc_1';
+
+    eventModals.loadAssuntos();
+
+    expect(document.getElementById('event-assunto-group').classList.contains('event-form-group--hidden')).toBe(false);
+    expect(document.getElementById('event-aula-group').classList.contains('event-form-group--hidden')).toBe(false);
+    expect(document.getElementById('event-assunto-group').style.display).toBe('');
+    expect(document.getElementById('event-aula-group').style.display).toBe('');
+
+    discSelect.value = '';
+    eventModals.loadAssuntos();
+    expect(document.getElementById('event-assunto-group').classList.contains('event-form-group--hidden')).toBe(true);
+    expect(document.getElementById('event-aula-group').classList.contains('event-form-group--hidden')).toBe(true);
+    expect(document.getElementById('event-assunto-group').style.display).toBe('none');
+  });
+
+  it('scopes a new manual event without discipline to the selected edital', () => {
+    selectedEditalId = 'ed_lab';
+    eventModals.openAddEventModal();
+    document.getElementById('event-titulo').value = 'Evento manual do laboratório';
+    eventModals.saveEvent();
+
+    const created = store.state.eventos[store.state.eventos.length - 1];
+    expect(created.titulo).toBe('Evento manual do laboratório');
+    expect(created.discId).toBeNull();
+    expect(created.editalId).toBe('ed_lab');
   });
 });

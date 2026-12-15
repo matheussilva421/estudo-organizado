@@ -89,7 +89,10 @@ export function eventBelongsToSelectedEdital(event, options = {}) {
   const { allowAll = true, includeUndisciplinedActive = false } = options;
   const editalId = getSelectedEditalId({ allowAll });
   if (!editalId) return true;
-  if (!event?.discId) return includeUndisciplinedActive && !!event?._timerStart;
+  if (!event?.discId) {
+    if (event?.editalId) return event.editalId === editalId;
+    return includeUndisciplinedActive && !!event?._timerStart;
+  }
   return getEditalForDiscId(event.discId)?.id === editalId;
 }
 

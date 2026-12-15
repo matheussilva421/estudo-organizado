@@ -64,6 +64,19 @@ describe('projectionToState', () => {
     expect(adapted.arquivo[0].id).toBe('arch_a');
   });
 
+  it('orders editais using the persisted editalOrder preference', () => {
+    const state = createBaseState({
+      config: { ...createBaseState().config, editalOrder: ['ed_c', 'ed_a'] },
+      editais: [
+        createEdital({ id: 'ed_a', nome: 'Edital A' }),
+        createEdital({ id: 'ed_b', nome: 'Edital B' }),
+        createEdital({ id: 'ed_c', nome: 'Edital C' }),
+      ],
+    });
+    const adapted = projectionToState(knownProjection(state), {});
+    expect(adapted.editais.map(edital => edital.id)).toEqual(['ed_c', 'ed_a', 'ed_b']);
+  });
+
   it('keeps unknown local categories when the projection is not known', () => {
     const projection = createProjection({ scope, expectedKinds: kinds });
     const local = { habitos: { leitura: [{ id: 'local' }] }, eventos: [{ id: 'cached' }] };

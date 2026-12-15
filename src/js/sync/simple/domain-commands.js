@@ -277,7 +277,7 @@ export function buildCommand({ scope: inputScope, intentId: suppliedIntentId, ac
 
   const scope = { uid: inputScope.uid, generation };
   const stableIntentId = intentIdFor(scope, action, beforeRecords, afterRecords);
-  if (['toggle-timer', 'add-minutes', 'set-crono-livre-disc', 'set-crono-livre-ass',
+  if (['toggle-timer', 'add-minutes', 'mark-studied', 'set-crono-livre-disc', 'set-crono-livre-ass',
     'set-crono-livre-goal', 'toggle-timer-mode', 'discard-timer'].includes(action)) {
     return { uid: scope.uid, generation, intentId: stableIntentId, action,
       localOnly: true, writes: [] };
@@ -430,6 +430,7 @@ export async function executeCommand(command, repository) {
 const ACTION_PREFIXES = [
   'save-', 'delete-', 'archive-', 'unarchive-', 'edit-', 'pw-', 'rf-editor-', 'rf-plan-',
   'rf-quick-mark', 'add-assunto', 'add-bulk-aulas', 'toggle-aula-estudada', 'mark-studied',
+  'run-lesson-mapper',
   'move-edital', 'make-edital-principal', 'iniciar-etapa-planejamento', 'move-ciclo-seq',
   'edit-ciclo-seq-hours', 'recomecar-ciclo', 'zerar-ciclos-counter', 'apply-banca-ranking',
   'save-match-correction', 'append-revision', 'save-edital',

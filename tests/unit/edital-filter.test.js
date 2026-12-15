@@ -71,6 +71,15 @@ describe('edital-filter.js (single-principal model)', () => {
     expect(editalFilter.eventBelongsToSelectedEdital({ discId: 'disc_2' })).toBe(false);
   });
 
+  it('scopes a manual event without discipline by its saved editalId', () => {
+    expect(editalFilter.eventBelongsToSelectedEdital({ editalId: 'ed_1' })).toBe(true);
+    expect(editalFilter.eventBelongsToSelectedEdital({ editalId: 'ed_2' })).toBe(false);
+    expect(editalFilter.eventBelongsToSelectedEdital({ editalId: null })).toBe(false);
+    expect(editalFilter.eventBelongsToSelectedEdital({ editalId: null, _timerStart: 123 }, {
+      includeUndisciplinedActive: true,
+    })).toBe(true);
+  });
+
   it('getEditalFilterLabel returns the principal name', () => {
     expect(editalFilter.getEditalFilterLabel()).toBe('Principal');
   });
