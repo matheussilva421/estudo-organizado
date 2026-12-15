@@ -41,7 +41,7 @@ test('Policy D preserves an offline academic edit as a draft and reapplies it on
   await expect.poll(() => page.evaluate(() =>
     window.EstudoApp.simpleRuntime.completeness?.source), { timeout: 20_000 }).toBe('offline-baseline');
 
-  await page.evaluate(() => window.EstudoApp.navigate('calendar'));
+  await page.locator('#sidebar [data-view="calendar"]').click();
   const chip = page.locator(`.cal-event-chip[data-action="open-event-detail"][data-event-id="${EVENT_ID}"]`);
   await chip.click();
   await page.locator('#modal-event-detail-edit').click();

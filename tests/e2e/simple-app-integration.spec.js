@@ -103,6 +103,7 @@ async function openSimpleApp(browser, {
     { timeout: 20_000 });
   await page.waitForFunction(() => window.EstudoApp?.simpleAdaptersReady === true, null,
     { timeout: 20_000 });
+  await expect(page.locator('body')).not.toHaveClass(/v1-sync-gated/);
   await expect.poll(() => page.evaluate(eventId =>
     window.state?.eventos?.some(event => event.id === eventId), expectedEventId), {
     timeout: 20_000,
@@ -198,7 +199,7 @@ test.describe('simple runtime UI integration', () => {
     const session = await openSimpleApp(browser, {
       email, password, uid: account.localId, expectedEventId: 'ev_simple_backup',
     });
-    await session.page.evaluate(() => window.EstudoApp.navigate('config'));
+    await session.page.locator('#sidebar [data-view="config"]').click();
     const button = session.page.locator('[data-action="simple-cloudflare-backup"]');
     await expect(button).toBeVisible();
     await button.click();

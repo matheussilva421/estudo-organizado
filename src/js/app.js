@@ -322,7 +322,6 @@ async function completeInitialization(options = {}) {
           await runtime.ready;
           if (!options.waitForSimple()) return;
           setState(runtime.toState(state));
-          setV1GateLocked(false);
         }
       } catch (error) {
         console.error('Falha ao iniciar runtime simple:', error);
@@ -380,6 +379,10 @@ async function completeInitialization(options = {}) {
   }
 
   if (v1GenerationBlocked) return;
+  if (options.waitForSimple) {
+    if (!options.waitForSimple()) return;
+    setV1GateLocked(false);
+  }
   if (window.EstudoApp) {
     window.EstudoApp.recoverySafe = true;
     window.EstudoApp.importInProgress = false;

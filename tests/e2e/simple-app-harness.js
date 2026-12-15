@@ -94,6 +94,8 @@ export async function createSimpleAppHarness({ projectId = 'demo-estudo-v1-simpl
     }, generationId, { timeout: readyTimeout });
     await page.waitForFunction(() => window.EstudoApp?.simpleAdaptersReady === true, null,
       { timeout: readyTimeout });
+    await page.waitForFunction(() => !document.body.classList.contains('v1-sync-gated'), null,
+      { timeout: readyTimeout });
     return { context, page, uid, generationId };
   }
 
