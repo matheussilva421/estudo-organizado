@@ -12,6 +12,7 @@ import { renderCurrentView } from "../../components.js?v=8.37";
 import {
   db as storeDb,
   loadRetaFinalDraft,
+  saveStateToDB,
   state,
 } from "../../store.js?v=8.37";
 import { todayStr } from "../../utils.js?v=8.37";
@@ -106,6 +107,18 @@ export async function applyRetaFinalDraftAction(draftId, options = {}) {
       errors: preview.diagnostics,
       preview,
     };
+  }
+  // O commit atômico do editor parte do envelope local durável. Em uma sessão
+  // Simple recém-hidratada do Firestore ele pode ainda não existir; gravar o
+  // snapshot confirmado localmente (sem canais legados) evita recusar a edição.
+  if (globalThis.window?.EstudoApp?.simpleRuntime?.repository &&
+      typeof saveStateToDB === "function") {
+    try {
+      await saveStateToDB({
+        skipCloudSync: true, skipFirestoreSync: true, skipDriveSync: true,
+        touchLocalBackup: false, skipSyncEvent: true, emitSaveStatus: false,
+      });
+    } catch { /* o commit abaixo reporta a indisponibilidade real */ }
   }
   const result = await commitRetaFinalDraft({
     db,

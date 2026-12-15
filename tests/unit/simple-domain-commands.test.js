@@ -507,5 +507,6 @@ describe('simple domain action allowlist', () => {
     expect(isDomainAction('run-lesson-mapper')).toBe(true);
     expect(isDomainAction('toggle-aula-dashboard')).toBe(true);
     expect(isDomainAction('excluir-analise-banca')).toBe(true);
+    expect(isDomainAction('rf-apply-draft')).toBe(true);
   });
 });
