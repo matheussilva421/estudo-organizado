@@ -1,4 +1,4 @@
-const APP_VERSION = '11.05';
+const APP_VERSION = '11.06';
 const CACHE_NAME = `estudo-organizado-v${APP_VERSION}`;
 
 const ASSET_PATHS = [
@@ -376,7 +376,7 @@ function revalidateWithCache(request) {
   return caches.open(CACHE_NAME).then(async (cache) => {
     const cached = await matchCachedAsset(cache, request);
     try {
-      const response = await fetch(request);
+      const response = await fetch(new Request(request, { cache: 'no-cache' }));
       if (response.ok) cache.put(request, response.clone()).catch(() => {});
       return response;
     } catch (error) {

@@ -52,12 +52,23 @@ async function seedSimple(uid, state) {
 
 async function openSimpleApp(browser, {
   email, password, uid, expectedEventId = 'ev_simple_app', allowServiceWorker = false,
+  cachedStore = false,
 }) {
   const context = await browser.newContext({
     bypassCSP: true,
     serviceWorkers: allowServiceWorker ? 'allow' : 'block',
   });
   const page = await context.newPage();
+  if (cachedStore) {
+    await page.route('**/js/store/indexeddb.js', async route => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace(
+        'export async function persistSimplePreRestoreBackup',
+        'async function persistSimplePreRestoreBackup',
+      );
+      await route.fulfill({ response, body });
+    });
+  }
   await page.addInitScript(({ authHost, firestoreHost }) => {
     if (localStorage.getItem('estudo_simple_test_boot') !== '1') {
       localStorage.clear();
@@ -112,13 +123,15 @@ async function openSimpleApp(browser, {
 }
 
 test.describe('simple runtime UI integration', () => {
-  test('opens an authenticated clean browser with only the active simple namespace', async ({ browser }) => {
+  for (const cachedStore of [false, true]) test(
+    `opens the active simple namespace with ${cachedStore ? 'a cached store module' : 'no legacy data'}`,
+    async ({ browser }) => {
     const email = nextEmail();
     const password = 'simple-app-password';
     const account = await signUp(email, password);
     await seedSimple(account.localId, createSingleEventState('Geração ativa', 'simple-only'));
     const { page, context } = await openSimpleApp(browser, {
-      email, password, uid: account.localId, expectedEventId: 'simple-only',
+      email, password, uid: account.localId, expectedEventId: 'simple-only', cachedStore,
     });
     try {
       await expect(page.locator('body')).not.toHaveClass(/v1-sync-gated/);
