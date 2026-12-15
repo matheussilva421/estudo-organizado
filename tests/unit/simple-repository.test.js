@@ -878,4 +878,59 @@ describe('simple document repository', () => {
       'users/user-a/v1SimpleNamespaces/gen-7/eventos/ev-conflict').titulo).toBe('Remoto');
     expect(recovery.saved.some(draft => draft.intentId === 'legacy-conflict')).toBe(true);
   });
+
+  it('reapplies an offline mixed draft containing a create and a patch under preconditions', async () => {
+    const { backend, recovery, instance } = repository();
+    await instance.submit({ intentId: 'seed-disc', action: 'create', kind: 'disciplinas',
+      docId: 'disc-1', data: { id: 'disc-1', assuntos: [] } });
+    await instance.saveRecoveryDraft({
+      uid: 'user-a', generation: 'gen-7', intentId: 'offline-mixed', action: 'save-registro-sessao',
+      conflicts: [{ reason: 'offline-baseline' }], writes: [],
+      recoveryDraft: {
+        pendingWrites: [
+          { action: 'create', kind: 'eventos', docId: 'ev-new',
+            data: { id: 'ev-new', titulo: 'Nova sessão', status: 'estudei' } },
+          { action: 'patch', kind: 'disciplinas', docId: 'disc-1',
+            changes: { assuntos: [{ id: 'ass-1', concluido: true }] } },
+        ],
+        pendingPreconditions: [
+          { kind: 'eventos', docId: 'ev-new', expected: null, paths: null },
+          { kind: 'disciplinas', docId: 'disc-1', expected: { id: 'disc-1', assuntos: [] }, paths: ['assuntos'] },
+        ],
+      },
+    });
+
+    const outcomes = await instance.reapplyConditionalOfflineDrafts();
+
+    expect(outcomes).toEqual([expect.objectContaining({ status: 'confirmed' })]);
+    expect(backend.documents.get('users/user-a/v1SimpleNamespaces/gen-7/eventos/ev-new'))
+      .toMatchObject({ titulo: 'Nova sessão', status: 'estudei' });
+    expect(backend.documents.get('users/user-a/v1SimpleNamespaces/gen-7/disciplinas/disc-1').assuntos)
+      .toEqual([{ id: 'ass-1', concluido: true }]);
+    expect(await recovery.listRecoveryDrafts({ uid: 'user-a' })).toEqual([]);
+  });
+
+  it('keeps only the original draft when conditional reapply conflicts with a newer remote value', async () => {
+    const { backend, recovery, instance } = repository();
+    await instance.submit({ intentId: 'seed-event', action: 'create', kind: 'eventos',
+      docId: 'ev-race', data: { id: 'ev-race', titulo: 'Remoto atual' } });
+    await instance.saveRecoveryDraft({
+      uid: 'user-a', generation: 'gen-7', intentId: 'offline-race', action: 'save-event',
+      conflicts: [{ reason: 'offline-baseline' }], writes: [],
+      recoveryDraft: {
+        pendingWrites: [{ action: 'patch', kind: 'eventos', docId: 'ev-race', changes: { titulo: 'Local antigo' } }],
+        pendingPreconditions: [{ kind: 'eventos', docId: 'ev-race', paths: ['titulo'],
+          expected: { id: 'ev-race', titulo: 'Base' } }],
+      },
+    });
+
+    const outcomes = await instance.reapplyConditionalOfflineDrafts();
+    const drafts = await recovery.listRecoveryDrafts({ uid: 'user-a' });
+
+    expect(outcomes).toEqual([expect.objectContaining({ status: 'conflict' })]);
+    expect(backend.documents.get('users/user-a/v1SimpleNamespaces/gen-7/eventos/ev-race').titulo)
+      .toBe('Remoto atual');
+    expect(drafts.map(draft => draft.intentId)).toEqual(['offline-race']);
+    expect(drafts.some(draft => draft.intentId.endsWith('_reapply'))).toBe(false);
+  });
 });

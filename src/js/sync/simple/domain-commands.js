@@ -233,16 +233,24 @@ function makeConflictCommand({ scope, action, intentId, beforeRecords, afterReco
   };
 }
 
-function preconditionsFor(writes, beforeRecords, { ignoreTempo = false } = {}) {
-  return writes.filter(write => write.action === 'patch' || write.action === 'delete').map(write => ({
-    kind: write.kind,
-    docId: write.docId,
-    expected: clone(beforeRecords[write.kind]?.[write.docId]),
-    paths: write.action === 'patch'
-      ? Object.keys(write.changes || {})
-        .filter(path => !ignoreTempo || !['tempoAcumulado', 'duracao'].includes(path)).sort()
-      : null,
-  }));
+function preconditionsFor(writes, beforeRecords, { ignoreTempo = false, includeCreates = false } = {}) {
+  return writes.map(write => {
+    if (write.action === 'create') {
+      return includeCreates
+        ? { kind: write.kind, docId: write.docId, expected: null, paths: null }
+        : null;
+    }
+    if (write.action !== 'patch' && write.action !== 'delete') return null;
+    return {
+      kind: write.kind,
+      docId: write.docId,
+      expected: clone(beforeRecords[write.kind]?.[write.docId]),
+      paths: write.action === 'patch'
+        ? Object.keys(write.changes || {})
+          .filter(path => !ignoreTempo || !['tempoAcumulado', 'duracao'].includes(path)).sort()
+        : null,
+    };
+  }).filter(Boolean);
 }
 
 function localWritesForDiff(beforeRecords, afterRecords) {
@@ -288,7 +296,9 @@ export function buildCommand({ scope: inputScope, intentId: suppliedIntentId, ac
       scope, action, intentId: stableIntentId, beforeRecords, afterRecords,
       conflicts: [{ reason: 'projection-incomplete' }],
       pendingWrites,
-      pendingPreconditions: preconditionsFor(pendingWrites, beforeRecords),
+      pendingPreconditions: preconditionsFor(pendingWrites, beforeRecords, {
+        ignoreTempo: action === 'save-registro-sessao', includeCreates: true,
+      }),
     });
   }
 
@@ -394,7 +404,10 @@ export function buildCommand({ scope: inputScope, intentId: suppliedIntentId, ac
     return makeConflictCommand({
       scope, action, intentId: stableIntentId, beforeRecords, afterRecords,
       conflicts: [{ reason: 'offline-baseline' }],
-      pendingWrites: writes, pendingPreconditions: preconditions,
+      pendingWrites: writes,
+      pendingPreconditions: preconditionsFor(writes, beforeRecords, {
+        ignoreTempo: isSessionSave, includeCreates: true,
+      }),
     });
   }
   const command = writes.length === 1

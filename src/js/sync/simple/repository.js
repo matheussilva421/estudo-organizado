@@ -259,7 +259,7 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
     return writeOne(command);
   }
 
-  async function submit(input, { sourceIntentId = null } = {}) {
+  async function submit(input, { sourceIntentId = null, persistDraft = true } = {}) {
     const command = validateCommand(input, scope);
     if (restoreInProgress) {
       return result('rejected', command.intentId, {
@@ -290,10 +290,12 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
     inFlight.set(key, entry);
     activeSubmissions.add(entry);
     void (async () => {
-      try { await recovery.saveRecoveryDraft(command); }
-      catch (error) {
-        resolvePending(result('rejected', command.intentId, { error, localRecoveryFailed: true }));
-        return;
+      if (persistDraft) {
+        try { await recovery.saveRecoveryDraft(command); }
+        catch (error) {
+          resolvePending(result('rejected', command.intentId, { error, localRecoveryFailed: true }));
+          return;
+        }
       }
       let writeOutcome;
       let writePromise;
@@ -503,8 +505,16 @@ export function createSimpleRepository({ db, scope: inputScope, recovery = { sav
           : { uid: scope.uid, generation: scope.generation, intentId, writes: pendingWrites };
         if (Array.isArray(preconditions) && preconditions.length) retry.preconditions = preconditions;
         let outcome;
-        try { outcome = await submit(retry, { sourceIntentId: source.intentId }); }
+          try { outcome = await submit(retry, { sourceIntentId: source.intentId }); }
         catch (error) { outcome = result('rejected', intentId, { error }); }
+          if (outcome?.status === 'conflict' || outcome?.status === 'rejected') {
+            // A precondição falhou antes de qualquer escrita: o rascunho do
+            // retry é transitório e não deve virar um segundo conflito órfão.
+            try {
+              await recovery.reconcileRecoveryDraft(intentId, { uid: scope.uid,
+                status: 'resolved', userConfirmed: true });
+            } catch { /* keep the original draft even if cleanup fails */ }
+          }
         if (outcome?.status === 'confirmed') {
           try {
             await recovery.reconcileRecoveryDraft(intentId, { uid: scope.uid,
