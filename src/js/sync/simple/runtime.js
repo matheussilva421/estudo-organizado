@@ -9,6 +9,7 @@ import {
 import { createActionBridge, installActionBridgeForHarness } from './action-bridge.js?v=8.37';
 import { deriveSimpleStatus } from './status.js';
 import { discoverLegacyReturn, preserveLegacyReturn } from './legacy-recovery.js';
+import { summarizeRecoveryDrafts } from './status-snapshot.js?v=8.37';
 
 export const SIMPLE_KINDS = Object.freeze([
   'editais', 'disciplinas', 'eventos', 'habitos',
@@ -38,25 +39,11 @@ function emitStatus(onStatus, projection, extra = {}) {
     conflicts,
     serverConfirmed: completeness.source === 'server' && !pending && !errors && drafts.length === 0,
   });
-  const recoveryDrafts = drafts.map(draft => {
-    const source = draft?.command || draft;
-    return {
-      intentId: String(draft?.intentId || ''),
-      action: String(source?.action || 'action'),
-      createdAt: draft?.createdAt || null,
-      conflicts: Array.isArray(source?.conflicts) ? source.conflicts.map(conflict => ({
-        kind: String(conflict?.kind || 'unknown'),
-        docId: String(conflict?.docId || ''),
-        path: conflict?.path ? String(conflict.path) : null,
-        reason: String(conflict?.reason || 'conflict'),
-      })) : [],
-    };
-  }).filter(draft => draft.intentId);
   onStatus({
     ...status,
     completeness,
     ...extra,
-    recoveryDrafts,
+    recoveryDrafts: drafts,
   });
 }
 
@@ -89,21 +76,48 @@ export async function startSimpleRuntime({
   let actionBridge = null;
   let projectionNeedsApply = false;
   let lastResult = null;
+  let lastManualResult = null;
+  let lastServerConfirmedAt = null;
+  let rawRecoveryDrafts = [];
   let recoveryDrafts = [];
+  let recoveryDraftPlanId;
+  let recoveryRefreshSequence = 0;
   let legacyRecoveryPlan = null;
   let legacyRecoveryPromise = null;
   let activeUid = null;
   let activeEpoch = 0;
   const subscriptions = [];
-  const setOnline = () => { scope.online = globalThis.navigator?.onLine !== false; };
-  const refreshRecoveryDrafts = async (result = lastResult) => {
-    if (!repository) return [];
-    let drafts = recoveryDrafts;
-    try { drafts = await repository.listRecoveryDrafts(); } catch { /* keep last durable view */ }
-    if (disposed || !projection) return drafts;
-    recoveryDrafts = Array.isArray(drafts) ? drafts : [];
-    emitStatus(onStatus, projection, { recoveryDrafts, ...(result ? { result } : {}) });
+  const currentPlanId = () => projection?.data?.meta?.planejamento?.planId || null;
+  const projectRecoveryDrafts = () => {
+    const planId = currentPlanId();
+    if (recoveryDraftPlanId !== planId) {
+      recoveryDraftPlanId = planId;
+      recoveryDrafts = summarizeRecoveryDrafts(rawRecoveryDrafts, projection);
+    }
     return recoveryDrafts;
+  };
+  const withObservedAt = result => result
+    ? { ...result, observedAt: result.observedAt || new Date().toISOString() } : null;
+  const statusExtras = (result = null) => ({
+    recoveryDrafts: projectRecoveryDrafts(),
+    lastServerConfirmedAt,
+    result: withObservedAt(result),
+    lastOperationResult: lastResult,
+    manualResult: lastManualResult,
+  });
+  const setOnline = () => { scope.online = globalThis.navigator?.onLine !== false; };
+  const refreshRecoveryDrafts = async (result = null) => {
+    if (!repository) return projectRecoveryDrafts();
+    const sequence = ++recoveryRefreshSequence;
+    let rows = rawRecoveryDrafts;
+    try { rows = await repository.listRecoveryDrafts(); } catch { /* keep last durable view */ }
+    if (disposed) return projectRecoveryDrafts();
+    if (sequence !== recoveryRefreshSequence) return projectRecoveryDrafts();
+    rawRecoveryDrafts = Array.isArray(rows) ? rows : [];
+    recoveryDraftPlanId = undefined;
+    const drafts = projectRecoveryDrafts();
+    emitStatus(onStatus, projection, statusExtras(result));
+    return drafts;
   };
   globalThis.addEventListener?.('online', setOnline);
   globalThis.addEventListener?.('offline', setOnline);
@@ -142,7 +156,13 @@ export async function startSimpleRuntime({
       db: services.db,
       scope: { uid: nextUid, generation: generationId, epoch },
     });
+    recoveryRefreshSequence += 1;
+    rawRecoveryDrafts = [];
     recoveryDrafts = [];
+    recoveryDraftPlanId = undefined;
+    lastResult = null;
+    lastManualResult = null;
+    lastServerConfirmedAt = null;
     projection = createProjection({
       scope: { uid: nextUid, generation: generationId },
       expectedKinds: SIMPLE_KINDS,
@@ -170,13 +190,17 @@ export async function startSimpleRuntime({
         const previousBaselineProof = projection.baselineProof;
         const result = applyDelta(projection, delta);
         projection = result.projection;
+        if (!delta.error && delta.metadata?.fromCache === false &&
+            getCompleteness(projection).source === 'server') {
+          lastServerConfirmedAt = new Date().toISOString();
+        }
         const knowledgeChanged = previousBaselineProof !== projection.baselineProof ||
           SIMPLE_KINDS.some(expectedKind =>
             previousServerSeen[expectedKind] !== projection.serverSeen[expectedKind]);
         if (result.changedKinds.length > 0 || knowledgeChanged) {
           if (!applyCurrentProjection()) projectionNeedsApply = true;
         }
-        emitStatus(onStatus, projection, { recoveryDrafts });
+        emitStatus(onStatus, projection, statusExtras());
         if (getCompleteness(projection).source === 'server') void scanLegacyReturn();
       }));
     }
@@ -187,8 +211,8 @@ export async function startSimpleRuntime({
       repository,
       onIdle: flushProjection,
       onResult: result => {
-        lastResult = result;
-        void refreshRecoveryDrafts(result);
+        lastResult = withObservedAt(result);
+        void refreshRecoveryDrafts(lastResult);
       },
     });
     bridgeDispose = installActionBridgeForHarness(actionBridge);
@@ -212,7 +236,8 @@ export async function startSimpleRuntime({
         const preserved = await preserveLegacyReturn({ repository, plan });
         if (preserved.preserved > 0) {
           lastResult = { status: 'conflict', recoverable: true,
-            legacyReturn: true, preserved: preserved.preserved };
+            legacyReturn: true, preserved: preserved.preserved,
+            observedAt: new Date().toISOString() };
           await refreshRecoveryDrafts(lastResult);
         }
         return plan;
@@ -256,6 +281,11 @@ export async function startSimpleRuntime({
     get lastResult() { return lastResult; },
     get legacyRecovery() { return legacyRecoveryPlan; },
     refreshRecoveryDrafts,
+    async recordManualResult(result) {
+      lastManualResult = withObservedAt(result);
+      await refreshRecoveryDrafts();
+      return lastManualResult;
+    },
     async discardRecoveryDraft(intentId) {
       if (!repository) throw new Error('O ambiente de sincronização ainda não está pronto.');
       const result = await repository.discardRecoveryDraft(intentId);

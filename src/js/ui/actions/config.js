@@ -157,8 +157,10 @@ function runSimpleFirestoreSync() {
   return simpleAttempt?.then(result => {
     showToast(result.detail, result.state === 'confirmed' ? 'success' : result.state === 'attention' ? 'error' : 'info');
     const runtime = globalThis.window?.EstudoApp?.simpleRuntime;
-    if (typeof runtime?.refreshRecoveryDrafts === 'function') {
-      void runtime.refreshRecoveryDrafts(null).catch(() => {});
+    if (typeof runtime?.recordManualResult === 'function') {
+      void runtime.recordManualResult(result).catch(() => {});
+    } else if (typeof runtime?.refreshRecoveryDrafts === 'function') {
+      void runtime.refreshRecoveryDrafts(result).catch(() => {});
     }
     return result;
   });

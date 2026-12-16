@@ -638,7 +638,68 @@ const SIMPLE_RECOVERY_LABELS = Object.freeze({
   'save-disc-manager': 'Edição de disciplina',
   'save-edital': 'Edição de edital',
   'toggle-assunto': 'Progresso de tópico',
+  'remover-planejamento': 'Remoção de planejamento',
 });
+
+const SIMPLE_RECOVERY_REASONS = Object.freeze({
+  'delete-vs-edit': 'a nuvem tinha edições mais recentes neste registro',
+  'same-field-edit': 'o mesmo campo foi alterado na nuvem',
+  'create-vs-existing': 'o registro já existe na nuvem com outro conteúdo',
+  'delete-vs-stale-edit': 'o registro foi alterado ou removido na nuvem',
+  'projection-incomplete': 'a projeção da nuvem ainda não estava completa',
+  'offline-baseline': 'a alteração foi feita sem confirmação do servidor',
+  'legacy-conflict': 'havia um conflito do motor legado',
+});
+
+function formatRecoveryDate(value) {
+  const parsed = Date.parse(value || '');
+  if (!Number.isFinite(parsed)) return null;
+  try {
+    return new Intl.DateTimeFormat('pt-BR', {
+      dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Fortaleza',
+    }).format(new Date(parsed));
+  } catch {
+    return new Date(parsed).toLocaleString('pt-BR');
+  }
+}
+
+function describeRecoveryDraft(draft) {
+  const action = typeof draft?.action === 'string' ? draft.action : 'action';
+  const label = SIMPLE_RECOVERY_LABELS[action]
+    ? `${SIMPLE_RECOVERY_LABELS[action]} não confirmada`
+    : 'Alteração local não confirmada';
+  const details = [];
+  const plan = draft?.affectedPlan || null;
+  if (plan && (plan.name || plan.planId || plan.tipo)) {
+    const identity = plan.name || (plan.tipo === 'reta_final' ? 'Reta Final' : plan.planId);
+    details.push(`Planejamento afetado: ${identity}${plan.removedBlocks
+      ? ` (${plan.removedBlocks} bloco(s) teriam sido removidos)` : ''}.`);
+  }
+  if (plan?.affectsCurrentPlan === false) {
+    details.push('Este não é o planejamento ativo na nuvem; o planejamento atual permanece preservado.');
+  } else if (plan?.affectsCurrentPlan === true) {
+    details.push('Este rascunho se refere ao planejamento ativo na nuvem. Revise antes de descartar.');
+  }
+  const when = formatRecoveryDate(draft?.createdAt);
+  if (when) details.push(`Intenção registrada em ${when}.`);
+  const reasons = Array.isArray(draft?.conflictReasons)
+    ? draft.conflictReasons.map(entry => SIMPLE_RECOVERY_REASONS[entry?.reason] || null).filter(Boolean)
+    : [];
+  const conflictCount = Number(draft?.conflictCount) > 0 ? Number(draft.conflictCount) : 0;
+  if (reasons.length) {
+    details.push(`Motivo da pendência: ${[...new Set(reasons)].join('; ')}` +
+      `${conflictCount ? ` (${conflictCount} conflito(s))` : ''}.`);
+  } else if (conflictCount > 0) {
+    details.push(`Motivo da pendência: conflito com o estado atual da nuvem (${conflictCount} conflito(s)).`);
+  } else {
+    details.push('Motivo da pendência: operação ainda não confirmada pelo Firestore.');
+  }
+  details.push('Estado: não confirmada no Firestore; rascunho preservado apenas neste dispositivo.');
+  details.push(action === 'remover-planejamento'
+    ? 'Descartar remove apenas este rascunho local. O planejamento atualmente salvo na nuvem permanece preservado.'
+    : 'Descartar remove apenas este rascunho local. O estado atual da nuvem permanece preservado e esta operação não será reaplicada.');
+  return { label, details };
+}
 
 export function renderSimpleRecoveryDrafts(status) {
   const drafts = Array.isArray(status?.recoveryDrafts) ? status.recoveryDrafts : [];
@@ -653,11 +714,17 @@ export function renderSimpleRecoveryDrafts(status) {
         </div>
       </div>
       <div class="sync-conflict-actions">
-        ${drafts.map(draft => `
-          <div class="flex flex-between gap-sm" data-recovery-draft="${esc(draft.intentId)}">
-            <span>${esc(SIMPLE_RECOVERY_LABELS[draft.action] || draft.action)}</span>
+        ${drafts.map(draft => {
+          const described = describeRecoveryDraft(draft);
+          return `
+          <div class="sync-recovery-draft" data-recovery-draft="${esc(draft.intentId)}">
+            <div class="sync-recovery-draft-copy">
+              <strong>${esc(described.label)}</strong>
+              ${described.details.map(detail => `<div class="sync-conflict-sub">${esc(detail)}</div>`).join('')}
+            </div>
             <button type="button" class="btn btn-outline btn-sm" data-action="simple-discard-recovery" data-intent-id="${esc(draft.intentId)}">Descartar rascunho</button>
-          </div>`).join('')}
+          </div>`;
+        }).join('')}
       </div>
     </div>`;
 }
